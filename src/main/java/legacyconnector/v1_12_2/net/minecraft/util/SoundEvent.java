@@ -49,7 +49,7 @@ public class SoundEvent extends IForgeRegistryEntry.Impl<SoundEvent> {
         var id = net.minecraft.resources.ResourceLocation.tryBuild(org.kylebeep.legacyconnector.core.Ids.modernModId(name.getNamespace()),
                 name.getPath().toLowerCase(java.util.Locale.ROOT));
         if (id == null) return null;
-        var registered = net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.get(id);
+        var registered = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT, id);
         m = registered != null ? registered : net.minecraft.sounds.SoundEvent.createVariableRangeEvent(id);
         mcc$modern = m;
         return m;

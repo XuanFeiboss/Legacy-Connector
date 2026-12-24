@@ -75,7 +75,7 @@ public final class ForgeRegistryWrapper<V> extends ForgeRegistry<V> {
         ResourceKey<?> key = registry.key();
         Registry<?> game;
         try {
-            game = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(key.location());
+            game = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, key.location());
         } catch (RuntimeException | LinkageError e) {
             game = null;
         }
@@ -120,7 +120,7 @@ public final class ForgeRegistryWrapper<V> extends ForgeRegistry<V> {
     public Registry<V> mcc$registry() {
         if (fixed != null) return fixed;
         @SuppressWarnings("unchecked")
-        Registry<V> builtin = (Registry<V>) net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(key.location());
+        Registry<V> builtin = (Registry<V>) org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, key.location());
         if (builtin != null) return builtin; // a registry of the layer or of a mod (static, not data driven)
         var server = ServerLifecycleHooks.getCurrentServer();
         if (server != null) return server.registryAccess().registryOrThrow(key);

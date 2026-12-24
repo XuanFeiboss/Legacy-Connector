@@ -238,7 +238,7 @@ public class StructureVillagePieces {
                 default -> null;
             };
             if (replaced == null) return blockstateIn;
-            var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.withDefaultNamespace(replaced));
+            var block = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.BLOCK, net.minecraft.resources.ResourceLocation.withDefaultNamespace(replaced));
             var legacy = org.kylebeep.legacyconnector.v1_12_2.bridge.StatesBridge1122.toLegacy(block.withPropertiesOf(modern));
             return legacy == null ? blockstateIn : legacy;
         }
@@ -595,7 +595,7 @@ public class StructureVillagePieces {
 
         private static net.minecraft.world.level.block.Block mcc$crop(String id) {
             var rl = net.minecraft.resources.ResourceLocation.tryParse(id);
-            var b = rl == null ? null : net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(rl);
+            var b = rl == null ? null : org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.BLOCK, rl);
             return b instanceof net.minecraft.world.level.block.CropBlock ? b : net.minecraft.world.level.block.Blocks.WHEAT;
         }
 

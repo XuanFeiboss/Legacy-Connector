@@ -184,7 +184,7 @@ public final class ForgeApi1201 {
     private static Supplier nativeRegistry(net.minecraft.resources.ResourceLocation name) {
         org.slf4j.LoggerFactory.getLogger("LegacyConnector/Registry").info("Legacy Connector: registry {} of a side-by-side library copy is the native build's", name);
         return () -> {
-            net.minecraft.core.Registry reg = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(name);
+            net.minecraft.core.Registry reg = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, name);
             return reg == null ? null : ForgeRegistryWrapper.of(reg);
         };
     }
@@ -984,7 +984,7 @@ public final class ForgeApi1201 {
         // Forge 1.20.1 let a mod replace a built-in entry (a deferred register in the minecraft namespace re-registering minecraft:poison); 1.21.1 refuses
         // ("Adding duplicate key") and the whole RegisterEvent fails. The built-in entry stays and the mod's holder points at it.
         ResourceLocation id = ResourceLocation.fromNamespaceAndPath(register.getNamespace(), name);
-        net.minecraft.core.Registry<?> builtIn = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(register.getRegistryKey().location());
+        net.minecraft.core.Registry<?> builtIn = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, register.getRegistryKey().location());
         if (builtIn != null && builtIn.containsKey(id)) {
             org.slf4j.LoggerFactory.getLogger("LegacyConnector/Registry").warn(
                     "Legacy Connector: mod '{}' replaces built-in {} entry {}; 1.21.1 cannot replace a registered entry, the built-in one is kept",
@@ -1034,7 +1034,7 @@ public final class ForgeApi1201 {
     private static DeferredHolder registerLate(DeferredRegister register, ResourceLocation id, EarlyHolder1201.Entry<Object> entry, IllegalStateException late) {
         String why = late.getMessage();
         if (why == null || !why.contains("after RegisterEvent has been fired")) throw late;
-        net.minecraft.core.Registry registry = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(register.getRegistryKey().location());
+        net.minecraft.core.Registry registry = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, register.getRegistryKey().location());
         if (registry == null) throw late;
         try {
             net.minecraft.core.Registry.register(registry, id, entry.get());
@@ -1111,7 +1111,7 @@ public final class ForgeApi1201 {
     private static Object unregistered(ResourceLocation registry, Object value) {
         Class<?> type = value.getClass();
         if (!type.isHidden() || type.getInterfaces().length == 0) return value;
-        net.minecraft.core.Registry r = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(registry);
+        net.minecraft.core.Registry r = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, registry);
         if (r == null || r.getResourceKey(value).isEmpty()) return value;
         return java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), type.getInterfaces(), new Forwarding(value));
     }
@@ -1878,7 +1878,7 @@ public final class ForgeApi1201 {
     public static Object readRegistryIdAny(Object buf) {
         net.minecraft.network.FriendlyByteBuf b = (net.minecraft.network.FriendlyByteBuf) buf;
         net.minecraft.resources.ResourceLocation name = b.readResourceLocation();
-        net.minecraft.core.Registry registry = (net.minecraft.core.Registry) net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(name);
+        net.minecraft.core.Registry registry = (net.minecraft.core.Registry) org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, name);
         if (registry == null) throw new io.netty.handler.codec.DecoderException("Unknown registry " + name);
         return registry.byId(b.readVarInt());
     }

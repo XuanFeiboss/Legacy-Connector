@@ -181,7 +181,7 @@ public class TileEntityBanner extends TileEntity implements org.kylebeep.legacyc
         var pos = banner.getBlockPos();
         var old = banner.getBlockState();
         boolean wall = old.getBlock() instanceof net.minecraft.world.level.block.WallBannerBlock;
-        var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(
+        var block = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.BLOCK,
                 net.minecraft.resources.ResourceLocation.withDefaultNamespace(color.getName() + (wall ? "_wall_banner" : "_banner")));
         var state = block.defaultBlockState();
         for (var property : old.getProperties()) state = copy(state, old, property);

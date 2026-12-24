@@ -73,7 +73,7 @@ public class Packet100OpenWindow extends Packet {
     public void mcc$send(ServerPlayer player) {
         String key = menuTypeKey(inventoryType, slotsCount);
         if (key == null) return;
-        var type = net.minecraft.core.registries.BuiltInRegistries.MENU.get(net.minecraft.resources.ResourceLocation.parse(key));
+        var type = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.MENU, net.minecraft.resources.ResourceLocation.parse(key));
         if (type == null) return;
         String title = windowTitle == null ? "" : windowTitle;
         net.minecraft.network.chat.Component text = useProvidedWindowTitle ? net.minecraft.network.chat.Component.literal(title)

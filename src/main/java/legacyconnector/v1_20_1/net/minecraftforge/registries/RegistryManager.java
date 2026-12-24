@@ -64,7 +64,7 @@ public final class RegistryManager {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public <V> ForgeRegistry<V> getRegistry(ResourceLocation key) {
-        var reg = net.minecraft.core.registries.BuiltInRegistries.REGISTRY.get(key);
+        var reg = org.kylebeep.legacyconnector.core.host.HostRegistries.get(net.minecraft.core.registries.BuiltInRegistries.REGISTRY, key);
         if (reg == null && key != null && ENCHANTMENT.equals(key.toString())) {
             // a registry Forge kept static and 1.21.1 made data-driven (enchantments): the legacy registry that ForgeRegistries.ENCHANTMENTS reads, whose
             // lookups also answer the world's entries (and stand-ins before a world exists)
