@@ -84,11 +84,18 @@
 
 - [x] fork 到 `XuanFeiboss/Legacy-Connector`，clone 到云主机，加 `upstream` remote。
 - [x] 本文件 + `universal/1.7-26.3` 分支。
-- [ ] 云主机可复现构建：JDK 21（`/home/user/jdk/jdk-21.0.13.1+2`）、Gradle 9.9.0 分发包、
+- [~] 云主机可复现构建：JDK 21（`/home/user/jdk/jdk-21.0.13.1+2`）、Gradle 9.9.0 分发包、
   `GRADLE_USER_HOME=/home/user/.cache/lc-gradle-home`、`~/.cache/lc-gradle-home/init.d/redirect-neoforged.gradle`
   把被墙的 `maven.neoforged.net` 重定向到可达的 `maven.creeperhost.net` 镜像，
   `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts`（沙箱 CA）。
 - [ ] `bash tools/dev/gate.sh` 输出 `gate: ok`（compile + generateShimIndex + check）。
+
+  **2026-12-24 实测：卡在 NeoForm 的 `decompile` 步骤，云主机内存不够。**
+  - 云主机 cgroup `memory.max = 4 GiB`，无 swap（`swapon` 被容器策略拒绝 `Operation not permitted`），`memory.max` 只读不能调。
+  - NeoForm 1.21.1 的 `config.json` 给 decompile 步骤写了 `-Xmx4G`；实测把它改到 `-Xmx2G` 并把 Gradle 堆压到 768M 后，
+    vineflower 开始跑约 1 分钟内整台机器重启（`uptime` 归零）。上一会话在别的项目里同样死在这一步（`BUILD FAILED in 8m 17s`，`decompile` 节点失败）。
+  - 结论：**这个 4G 云主机跑不完 `createMinecraftArtifacts`**；要过 gate 需要 ≥8G 内存的机器，或在能跑 NeoForge 工具链的本机/CI 上跑。
+    已经验证可用的部分：Gradle 9.9.0 启动、插件解析（fooJay / moddev）、仓库镜像重定向、依赖下载、NFRT 的 download/strip/merge/rename 全部走了缓存。
 
 ### Phase 1 — 宿主隔离收尾（在 1.21.1 上纯重构，零行为变化）
 
