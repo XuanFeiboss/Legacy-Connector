@@ -3,6 +3,9 @@
 > 基线：`KyleBeep/Legacy-Connector` master `82fc3ef`（2026-12-23，v0.6.2 快照）。
 > Fork：`XuanFeiboss/Legacy-Connector`。本文件只属于 fork，不是 upstream wiki 的一部分。
 > 状态日期：2026-12-24。
+>
+> **2026-12-24 口径补充**：目标是**全版本互操作（all-to-all）**——任意宿主版本都能加载任意源版本的模组。
+> 37 个节点的矩阵、双 hub 设计与顺序见 [`docs/UNIVERSAL-MATRIX.md`](UNIVERSAL-MATRIX.md)；本文件的 Phase 计划是其中"1.21.1 宿主 + 源版本补齐"的落地段。
 
 ## 0. 先把"1.7 到 26.3 全部兼容"拆成三条可独立验收的轴
 
