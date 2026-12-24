@@ -104,7 +104,7 @@
 
 依据 `docs/wiki/Host-Version-Upgrades.md` §Isolation steps 的 "Proposed next"：
 
-1. 11 个 shim 站点改走 `HostRegistries`。
+1. ~~11 个 shim 站点改走 `HostRegistries`。~~ **已做（2026-12-24，commit `cb81028`）**：实测 `legacyconnector/` 下还有 18 处直接 `BuiltInRegistries.X.get(`，已全部改走 `HostRegistries.get(...)`（12 个文件，1.21.1 上语义相同）。**未过 gate 验证**（4G 云主机编译被 decompile 卡住，见 Phase 0）。
 2. `HostResourceLocations`（或 bump 时直接 sed：`ResourceLocation` → `Identifier`，770 文件）。
 3. `HostRecipes` 适配器（RecipeManager / RecipeHolder / Ingredient 读取，约 347 处）。
 4. `HostRenderers` 门面（EntityRenderersEvent / EntityRenderer 基类，隔离 render state 拆分）。
