@@ -5,7 +5,9 @@
 > 状态日期：2026-12-24。
 >
 > **2026-12-24 口径补充**：目标是**全版本互操作（all-to-all）**——任意宿主版本都能加载任意源版本的模组。
-> 37 个节点的矩阵、双 hub 设计与顺序见 [`docs/UNIVERSAL-MATRIX.md`](UNIVERSAL-MATRIX.md)；本文件的 Phase 计划是其中"1.21.1 宿主 + 源版本补齐"的落地段。
+> 37 个节点的矩阵与顺序见 [`docs/UNIVERSAL-MATRIX.md`](UNIVERSAL-MATRIX.md)；本文件的 Phase 计划是其中"1.21.1 宿主 + 源版本补齐"的落地段。
+>
+> **2026-12-25 架构改动**：双 hub 作废，改为**加载期翻译层 · 单一类规则**——所有版本的类名规则归成一张表（别名 → 规范名 → 宿主绑定 → 加载器名字），细则见 [`docs/TRANSLATION-LAYER.md`](TRANSLATION-LAYER.md)。已落 Slice 1（`loader/.../loader/rule/` 6 个文件 + `LegacyModLocator` 1 行接线，独立 javac + 自检 ok）；Slice 2 接进翻译 pass 仍需先修 gate 环境（Phase 0）。
 
 ## 0. 先把"1.7 到 26.3 全部兼容"拆成三条可独立验收的轴
 
