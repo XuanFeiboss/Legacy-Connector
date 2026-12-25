@@ -470,6 +470,8 @@ public final class LegacyModLocator implements IModFileCandidateLocator {
         Path gameDir = FMLPaths.GAMEDIR.get();
         org.kylebeep.legacyconnector.loader.transform.compat.MixinAdmissionPolicy.configure(gameDir);
         org.kylebeep.legacyconnector.loader.transform.MixinToggleConfigs.configure(gameDir);
+        // The load-time translation layer: its single class rule is built here, once, before the first legacy jar is translated.
+        org.kylebeep.legacyconnector.loader.rule.TranslationLayer.load();
         Path modsDir = FMLPaths.MODSDIR.get();
         QUARANTINED = Quarantine.enabled(modsDir) ? Quarantine.read(gameDir, loaderBuildId()) : Map.of();
         Path cacheDir = gameDir.resolve(".legacyconnector").resolve("cache");
