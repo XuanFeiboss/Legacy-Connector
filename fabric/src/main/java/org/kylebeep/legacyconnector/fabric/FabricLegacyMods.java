@@ -29,7 +29,10 @@ import org.kylebeep.legacyconnector.loader.rule.TranslationLayer;
  * rule (source version -> canonical 1.21.1 name -> Fabric intermediary name), writes a remapped jar into
  * {@code .legacyconnector-fabric/remapped/} and hangs that jar on Fabric Loader's game classpath (Knot).
  *
- * <p>Slice: class names only. Member names (SRG / MCP), Forge APIs and registries are not translated yet.</p>
+ * <p>The rewrite covers class names (single rule), member names (SRG -> canonical 1.21.1 -> host intermediary),
+ * the class's own descriptors and redirected constructor calls ({@code new ResourceLocation(...)} -> host static
+ * factories, including branched arguments). The Forge 1.12.2 API surface is the {@code net.minecraftforge.*}
+ * shim of this jar.</p>
  */
 public final class FabricLegacyMods {
     /** Log prefix. */

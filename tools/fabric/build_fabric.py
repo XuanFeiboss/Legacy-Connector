@@ -717,12 +717,13 @@ DEMOS = [
             "net/minecraftforge/fml/common/event/FMLStateEvent.java": (
                 "package net.minecraftforge.fml.common.event;\n"
                 "import net.minecraftforge.fml.common.ModMetadata;\n"
-                "public abstract class FMLStateEvent { public ModMetadata getModMetadata() { return null; } }\n"
+                "import net.minecraftforge.fml.relauncher.Side;\n"
+                "public abstract class FMLStateEvent { public ModMetadata getModMetadata() { return null; } public Side getSide() { return Side.SERVER; } }\n"
             ),
             "net/minecraftforge/fml/common/event/FMLPreInitializationEvent.java": (
                 "package net.minecraftforge.fml.common.event;\n"
                 "import java.io.File;\n"
-                "public class FMLPreInitializationEvent extends FMLStateEvent { public File getSuggestedConfigurationFile() { return null; } }\n"
+                "public class FMLPreInitializationEvent extends FMLStateEvent { public File getSuggestedConfigurationFile() { return null; } public File getSourceFile() { return null; } }\n"
             ),
             "net/minecraftforge/fml/common/event/FMLInitializationEvent.java": (
                 "package net.minecraftforge.fml.common.event;\n"
@@ -980,7 +981,9 @@ DEMOS = [
                 "                + \",clouds=\" + ForgeModContainer.forgeCloudsEnabled\n"
                 "                + \",self=\" + (self == null ? \"null\" : self.getModId() + \"@\" + self.getVersion())\n"
                 "                + \",mc=\" + (mc == null || mc.getVersion().isEmpty() ? \"bad\" : \"ok\")\n"
-                "                + \",bus=\" + (bus != null);\n"
+                "                + \",bus=\" + (bus != null)\n"
+                "                + \",evside=\" + event.getSide().name()\n"
+                "                + \",src=\" + (event.getSourceFile() == null ? \"null\" : event.getSourceFile().getName());\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
                 "        MinecraftForge.EVENT_BUS.register(this);\n"
                 "        registryName = GameRegistry.register(new TestEntry(), \"forgedemo\", \"test_entry\").getRegistryName().toString();\n"
@@ -1002,8 +1005,10 @@ DEMOS = [
                 "                && registry.containsKey(new ResourceLocation(\"forgedemo:test_entry\"))\n"
                 "                && registry.getValue(new ResourceLocation(\"forgedemo\", \"missing\")) == null\n"
                 "                && new ResourceLocation(\"forgedemo\", \"test_entry\").equals(registry.getKey(registry.getValue(\"forgedemo:test_entry\")));\n"
+                "        boolean branchOk = registry.containsKey(new ResourceLocation(valueOk ? \"forgedemo\" : \"missing\", valueOk ? \"test_entry\" : \"nope\"))\n"
+                "                && registry.getValue(new ResourceLocation(valueOk ? \"forgedemo\" : \"missing_ns\", \"event_entry\")) != null;\n"
                 "        eventSummary = \"seen=\" + RegisterWatcher.seen + \",keys=\" + registry.getKeys().size() + \",iter=\" + iterated\n"
-                "                + \",value=\" + (valueOk ? \"ok\" : \"bad\");\n"
+                "                + \",value=\" + (valueOk ? \"ok\" : \"bad\") + \",branch=\" + (branchOk ? \"ok\" : \"bad\");\n"
                 "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void postInit(FMLPostInitializationEvent event) { LOG.append(\">postInit\"); }\n"

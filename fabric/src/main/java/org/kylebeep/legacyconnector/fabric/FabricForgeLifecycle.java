@@ -65,10 +65,14 @@ public final class FabricForgeLifecycle {
         STOPPING_INSTANCES.clear();
         ClassLoader loader = FabricForgeLifecycle.class.getClassLoader();
         List<Class<?>> types = new ArrayList<>();
+        java.util.Map<Class<?>, File> sourceJars = new java.util.IdentityHashMap<>();
         for (FabricLegacyMods.Served item : served) {
+            File sourceJar = item.mod().jar().toFile();
             for (String className : classNames(item.remappedJar())) {
                 try {
-                    types.add(Class.forName(className, false, loader));
+                    Class<?> type = Class.forName(className, false, loader);
+                    types.add(type);
+                    sourceJars.put(type, sourceJar);
                 } catch (Throwable t) {
                     // not loadable as a type (yet): skip; the probe of the mod shows the error
                 }
@@ -93,7 +97,7 @@ public final class FabricForgeLifecycle {
         for (Class<?> type : types) {
             Mod mod = type.getAnnotation(Mod.class);
             if (mod == null) continue;
-            if (start(gameDir, type, mod)) started++;
+            if (start(gameDir, type, mod, sourceJars.get(type))) started++;
         }
         return started;
     }
@@ -108,7 +112,7 @@ public final class FabricForgeLifecycle {
         return false;
     }
 
-    private static boolean start(Path gameDir, Class<?> type, Mod mod) {
+    private static boolean start(Path gameDir, Class<?> type, Mod mod, File sourceFile) {
         String modId = mod.modid();
         try {
             ModMetadata meta = new ModMetadata();
@@ -127,7 +131,7 @@ public final class FabricForgeLifecycle {
             }
             File config = gameDir.resolve("config").resolve(modId + ".cfg").toFile();
             List<String> stages = new ArrayList<>();
-            dispatch(handlers, instance, new FMLPreInitializationEvent(meta, config), "preInit", stages);
+            dispatch(handlers, instance, new FMLPreInitializationEvent(meta, config, sourceFile), "preInit", stages);
             dispatch(handlers, instance, new FMLInitializationEvent(meta), "init", stages);
             dispatch(handlers, instance, new FMLPostInitializationEvent(meta), "postInit", stages);
             dispatch(handlers, instance, new FMLLoadCompleteEvent(meta), "loadComplete", stages);

@@ -27,8 +27,10 @@ import java.util.function.UnaryOperator;
  * shared {@code NameAndType} is copied, not mutated, when one owner needs a different name), and
  * redirected {@code new X; dup; args; invokespecial X.<init>} sequences (same byte length: {@code new}
  * and {@code dup} become {@code nop}, {@code invokespecial} becomes {@code invokestatic} calling the
- * factory). Not rewritten: string constants, generic {@code Signature} attributes, {@code InvokeDynamic}
- * names (rare in 1.12.2 Forge mods).</p>
+ * factory); the argument code may branch (ternary / short-circuit arguments) as long as it only jumps
+ * forward to the constructor call, in which case {@code StackMapTable} entries inside the argument region
+ * lose their uninitialized entries and the tail is re-assembled. Not rewritten: string constants, generic
+ * {@code Signature} attributes, {@code InvokeDynamic} names (rare in 1.12.2 Forge mods).</p>
  *
  * <p>No ASM: the mod runs at preLaunch and only gets the JDK and fabric-loader-visible classes.</p>
  */
@@ -235,11 +237,21 @@ public final class ClassFileRemapper {
         }
 
         // Redirected constructors: in every method's Code attribute turn `new X; dup; args; invokespecial
-        // X.<init>` into `nop nop nop; nop; args; invokestatic factory` (same byte length, so branch
-        // offsets, line numbers, exception tables and stack map offsets stay valid).
+        // X.<init>` into `nop nop nop; nop; args; invokestatic factory`. Every patched instruction keeps its
+        // position and byte length, so branch offsets, line numbers and exception tables stay valid; branch
+        // targets inside the argument region (ternary arguments) lose the uninitialized entries from their
+        // StackMapTable frames, and when that attribute grows the tail is re-assembled.
         boolean anyRedirected = false;
         for (int i = 1; i < count && !anyRedirected; i++) anyRedirected = redirected[i];
-        byte[] codeTail = null;
+        byte[] workTail = tail;
+        if (patched[0]) {
+            workTail = tail.clone();
+            for (int off = 0; off < ownDescriptor.length - 1; off++) {
+                if (ownDescriptor[off] == 0) continue;
+                workTail[off] = (byte) (ownDescriptor[off] >> 8);
+                workTail[off + 1] = (byte) ownDescriptor[off];
+            }
+        }
         if (anyRedirected) {
             // Constant pool view after the rewrite pass: original Utf8 entries + the Utf8 entries appended above.
             String[] poolUtf8 = new String[count + appended.size()];
@@ -247,28 +259,15 @@ public final class ClassFileRemapper {
             for (int k = 0; k < appended.size(); k++) {
                 if (appended.get(k) instanceof String str) poolUtf8[count + k] = str;
             }
-            List<int[]> ranges = codeRanges(tail, utf8);
-            if (!ranges.isEmpty()) {
-                byte[] candidate = null;
-                boolean any = false;
-                for (int[] range : ranges) {
-                    if (candidate == null) candidate = tail.clone();
-                    any |= patchRedirectedConstructors(candidate, range[0], range[1], poolUtf8, tags, a, redirected, redirectOwner);
-                }
-                if (any) codeTail = candidate;
+            java.util.Set<String> owners = new java.util.HashSet<>();
+            for (int i = 1; i < count; i++) {
+                if (redirected[i]) owners.add(redirectOwner[i]);
             }
+            workTail = rewriteRedirectedConstructors(workTail, poolUtf8, tags, a, b, redirected, redirectOwner, owners);
         }
 
-        if (!changed[0] && !patched[0] && codeTail == null) return classBytes;
-        if (patched[0] || codeTail != null) {
-            byte[] patchedTail = codeTail != null ? codeTail : tail.clone();
-            for (int off = 0; off < ownDescriptor.length - 1; off++) {
-                if (ownDescriptor[off] == 0) continue;
-                patchedTail[off] = (byte) (ownDescriptor[off] >> 8);
-                patchedTail[off + 1] = (byte) ownDescriptor[off];
-            }
-            tail = patchedTail;
-        }
+        if (!changed[0] && !patched[0] && workTail == tail) return classBytes;
+        tail = workTail;
 
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(classBytes.length + 64);
         DataOutputStream out = new DataOutputStream(bytes);
@@ -326,6 +325,10 @@ public final class ClassFileRemapper {
         return s4(bytes, off) & 0xffffffffL;
     }
 
+    private static int s2(byte[] bytes, int off) {
+        return (short) (((bytes[off] & 0xff) << 8) | (bytes[off + 1] & 0xff));
+    }
+
     /**
      * Offsets (into the post-constant-pool tail: access_flags, this_class, super_class, interfaces,
      * fields, methods, attributes) of every field_info / method_info {@code descriptor_index}.
@@ -354,35 +357,6 @@ public final class ClassFileRemapper {
         return offsets;
     }
 
-    /** `{codeStartOffset in tail, codeLength}` of every method's {@code Code} attribute. */
-    private static List<int[]> codeRanges(byte[] tail, String[] utf8) {
-        List<int[]> ranges = new ArrayList<>();
-        if (tail.length < 8) return ranges;
-        int q = skipFieldsOnly(tail, 8 + 2 * u2(tail, 6));
-        if (q < 0 || q + 2 > tail.length) return ranges;
-        int methods = u2(tail, q);
-        q += 2;
-        for (int m = 0; m < methods; m++) {
-            if (q + 8 > tail.length) return ranges;
-            int attributes = u2(tail, q + 6);
-            q += 8;
-            for (int k = 0; k < attributes; k++) {
-                if (q + 6 > tail.length) return ranges;
-                int nameIdx = u2(tail, q);
-                long length = u4(tail, q + 2);
-                if (length > tail.length - q - 6) return ranges;
-                String name = nameIdx > 0 && nameIdx < utf8.length ? utf8[nameIdx] : null;
-                if ("Code".equals(name) && length >= 8) {
-                    int body = q + 6;
-                    long codeLen = u4(tail, body + 4);
-                    if (codeLen > 0 && codeLen <= length - 8) ranges.add(new int[]{body + 8, (int) codeLen});
-                }
-                q += 6 + (int) length;
-            }
-        }
-        return ranges;
-    }
-
     private static int skipFieldsOnly(byte[] tail, int p) {
         if (p + 2 > tail.length) return -1;
         int fields = u2(tail, p);
@@ -406,68 +380,429 @@ public final class ClassFileRemapper {
     private static final int OP_INVOKESPECIAL = 0xb7;
     private static final int OP_INVOKESTATIC = 0xb8;
 
+    /** One redirected construction site in a method's code: {@code new} at {@code newPc} (+ optional {@code dup}) feeding {@code invokespecial} at {@code initPc}. */
+    private record RedirectSite(int newPc, int initPc, boolean dup) {}
+
     /**
-     * Patches one method's code bytes in place: for every {@code new X} followed (straight-line) by an
-     * {@code invokespecial X.<init>} whose Methodref was redirected, nops the {@code new} (and a {@code dup}
-     * right after it) and turns the {@code invokespecial} into an {@code invokestatic} of the factory.
-     * Only straight-line code is considered; a branch, another {@code new} or a non-redirected
-     * {@code invokespecial} ends the scan.
+     * Structure-level rewrite of the post-pool tail (access flags, this/super, interfaces, fields, methods,
+     * class attributes): every method's {@code Code} attribute that contains redirected construction sites is
+     * rebuilt. Fields, non-Code attributes and Code attributes without sites are copied verbatim; a method
+     * whose Code attribute grows does not shift anything else because every attribute carries its own length.
      */
-    private static boolean patchRedirectedConstructors(byte[] code, int codeStart, int codeLen, String[] utf8, int[] tags,
-            int[] a, boolean[] redirected, String[] redirectOwner) {
+    private static byte[] rewriteRedirectedConstructors(byte[] tail, String[] poolUtf8, int[] tags, int[] a, int[] b,
+            boolean[] redirected, String[] redirectOwner, java.util.Set<String> owners) {
+        if (tail.length < 8) return tail;
+        int q = skipFieldsOnly(tail, 8 + 2 * u2(tail, 6));
+        if (q < 0 || q + 2 > tail.length) return tail;
+        int methodsStart = q;
+        int methods = u2(tail, q);
+        q += 2;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(tail.length + 256);
+        out.write(tail, 0, methodsStart + 2);
         boolean any = false;
-        int pc = 0;
-        while (pc < codeLen) {
-            int abs = codeStart + pc;
-            int op = code[abs] & 0xff;
-            int insnLen = instructionLength(code, codeStart, pc, codeLen);
-            if (insnLen <= 0) break;
-            if (op == OP_NEW && insnLen == 3) {
-                int classIdx = u2(code, abs + 1);
-                String newClass = null;
-                if (classIdx > 0 && classIdx < a.length && tags[classIdx] == 7 && a[classIdx] < utf8.length) {
-                    newClass = utf8[a[classIdx]];
-                }
-                int nextPc = pc + 3;
-                boolean dup = nextPc < codeLen && (code[codeStart + nextPc] & 0xff) == OP_DUP;
-                int scanPc = dup ? nextPc + 1 : nextPc;
-                while (scanPc < codeLen) {
-                    int sAbs = codeStart + scanPc;
-                    int sOp = code[sAbs] & 0xff;
-                    int sLen = instructionLength(code, codeStart, scanPc, codeLen);
-                    if (sLen <= 0) break;
-                    if (sOp == OP_INVOKESPECIAL) {
-                        int ref = u2(code, sAbs + 1);
-                        if (ref > 0 && ref < redirected.length && redirected[ref] && newClass != null
-                                && newClass.equals(redirectOwner[ref])) {
-                            code[abs] = 0;
-                            code[abs + 1] = 0;
-                            code[abs + 2] = 0;
-                            if (dup) code[codeStart + nextPc] = 0;
-                            code[sAbs] = (byte) OP_INVOKESTATIC;
-                            any = true;
-                        }
-                        break;
+        for (int m = 0; m < methods; m++) {
+            if (q + 8 > tail.length) return tail;
+            int attributes = u2(tail, q + 6);
+            out.write(tail, q, 8);
+            q += 8;
+            for (int k = 0; k < attributes; k++) {
+                if (q + 6 > tail.length) return tail;
+                int nameIdx = u2(tail, q);
+                long length = u4(tail, q + 2);
+                if (length > tail.length - q - 6) return tail;
+                String name = nameIdx > 0 && nameIdx < poolUtf8.length ? poolUtf8[nameIdx] : null;
+                if ("Code".equals(name) && length >= 8) {
+                    byte[] rebuilt = rewriteCode(tail, q + 6, (int) length, poolUtf8, tags, a, b, redirected, redirectOwner, owners);
+                    if (rebuilt != null) {
+                        out.write(tail, q, 2);
+                        writeU4(out, rebuilt.length);
+                        out.write(rebuilt, 0, rebuilt.length);
+                        q += 6 + (int) length;
+                        any = true;
+                        continue;
                     }
-                    if (sOp == OP_NEW || isControlFlow(sOp)) break;
-                    scanPc += sLen;
                 }
+                out.write(tail, q, 6 + (int) length);
+                q += 6 + (int) length;
             }
-            pc += insnLen;
         }
-        return any;
+        if (q > tail.length) return tail;
+        out.write(tail, q, tail.length - q);
+        return any ? out.toByteArray() : tail;
     }
 
-    private static boolean isControlFlow(int op) {
-        return (op >= 0x99 && op <= 0xa9)
-                || (op >= 0xac && op <= 0xb1)
-                || op == 0xaa
-                || op == 0xab
-                || op == 0xbf
-                || op == 0xc6
-                || op == 0xc7
-                || op == 0xc8
-                || op == 0xc9;
+    /**
+     * Rewrites one {@code Code} attribute body ({@code body} = offset of {@code max_stack}, {@code length} =
+     * attribute_length): patches the code array in place (same length), keeps exception table / LineNumberTable /
+     * LocalVariableTable verbatim and rewrites {@code StackMapTable} through {@link #patchStackMapTable}.
+     * Returns null when the attribute holds no redirectable construction.
+     */
+    private static byte[] rewriteCode(byte[] tail, int body, int length, String[] poolUtf8, int[] tags, int[] a, int[] b,
+            boolean[] redirected, String[] redirectOwner, java.util.Set<String> owners) {
+        if (length < 12 || body + length > tail.length) return null;
+        int codeLen = (int) u4(tail, body + 4);
+        if (codeLen <= 0 || 8L + codeLen + 4 > length) return null;
+        int codeStart = body + 8;
+        byte[] code = new byte[codeLen];
+        System.arraycopy(tail, codeStart, code, 0, codeLen);
+        List<RedirectSite> sites = findRedirectSites(code, codeLen, poolUtf8, tags, a, b, redirected, redirectOwner, owners);
+        if (sites.isEmpty()) return null;
+        for (RedirectSite site : sites) {
+            code[site.newPc()] = 0;
+            code[site.newPc() + 1] = 0;
+            code[site.newPc() + 2] = 0;
+            if (site.dup()) code[site.newPc() + 3] = 0;
+            code[site.initPc()] = (byte) OP_INVOKESTATIC;
+        }
+        int afterCode = codeStart + codeLen;
+        int excLen = u2(tail, afterCode);
+        int excEnd = afterCode + 2 + excLen * 8;
+        if (excEnd + 2 > body + length) return null;
+        int attrCount = u2(tail, excEnd);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(length + 64);
+        out.write(tail, body, 8);
+        out.write(code, 0, codeLen);
+        out.write(tail, afterCode, excEnd - afterCode);
+        writeU2(out, attrCount);
+        int p = excEnd + 2;
+        int end = body + length;
+        for (int k = 0; k < attrCount; k++) {
+            if (p + 6 > end) return null;
+            int nameIdx = u2(tail, p);
+            long alen = u4(tail, p + 2);
+            if (alen > end - p - 6) return null;
+            String name = nameIdx > 0 && nameIdx < poolUtf8.length ? poolUtf8[nameIdx] : null;
+            if ("StackMapTable".equals(name)) {
+                byte[] info = new byte[(int) alen];
+                System.arraycopy(tail, p + 6, info, 0, info.length);
+                byte[] patched = patchStackMapTable(info, sites);
+                if (patched != null) {
+                    writeU2(out, nameIdx);
+                    writeU4(out, patched.length);
+                    out.write(patched, 0, patched.length);
+                    p += 6 + (int) alen;
+                    continue;
+                }
+            }
+            out.write(tail, p, 6 + (int) alen);
+            p += 6 + (int) alen;
+        }
+        if (p != end) return null;
+        return out.toByteArray();
+    }
+
+    /**
+     * Finds redirectable construction sites in one code array: a {@code new X} (X a redirected owner, optional
+     * {@code dup} right after it) whose argument code reaches an {@code invokespecial X.<init>} of a redirected
+     * Methodref. The argument code may branch, but only forward (ternary, short-circuit, switch on an argument):
+     * back edges, another {@code new}, a return/throw, a {@code jsr}/switch target outside the region or a
+     * different constructor call abort the site. The scan is an abstract walk from the instruction after the
+     * {@code new}; every instruction between the {@code new} and the constructor call is argument code.
+     */
+    private static List<RedirectSite> findRedirectSites(byte[] code, int codeLen, String[] poolUtf8, int[] tags, int[] a, int[] b,
+            boolean[] redirected, String[] redirectOwner, java.util.Set<String> owners) {
+        List<RedirectSite> sites = new ArrayList<>();
+        int[] indexAt = new int[codeLen + 1];
+        java.util.Arrays.fill(indexAt, -1);
+        int[] ops = new int[codeLen];
+        int[] lens = new int[codeLen];
+        List<Integer> insnPcs = new ArrayList<>();
+        int pc = 0;
+        while (pc < codeLen) {
+            int op = code[pc] & 0xff;
+            int len = instructionLength(code, 0, pc, codeLen);
+            if (len <= 0) break;
+            indexAt[pc] = pc;
+            ops[pc] = op;
+            lens[pc] = len;
+            insnPcs.add(pc);
+            pc += len;
+        }
+        for (int insnIndex = 0; insnIndex < insnPcs.size(); insnIndex++) {
+            pc = insnPcs.get(insnIndex);
+            if (ops[pc] != OP_NEW || lens[pc] != 3) continue;
+            int classIdx = u2(code, pc + 1);
+            if (classIdx <= 0 || classIdx >= tags.length || tags[classIdx] != 7) continue;
+            int utf8Idx = a[classIdx];
+            if (utf8Idx <= 0 || utf8Idx >= poolUtf8.length || poolUtf8[utf8Idx] == null) continue;
+            String newClass = poolUtf8[utf8Idx];
+            if (!owners.contains(newClass)) continue;
+            int newPc = pc;
+            int next = newPc + 3;
+            boolean dup = next < codeLen && (code[next] & 0xff) == OP_DUP;
+            if (dup) next++;
+            if (next >= codeLen || indexAt[next] < 0) continue;
+
+            boolean[] seen = new boolean[codeLen + 1];
+            java.util.ArrayDeque<Integer> work = new java.util.ArrayDeque<>();
+            List<Integer> targets = new ArrayList<>();
+            work.push(next);
+            int initPc = -1;
+            boolean bad = false;
+            while (!work.isEmpty() && !bad) {
+                int ipc = work.pop();
+                if (ipc <= newPc || ipc >= codeLen || indexAt[ipc] < 0 || seen[ipc]) continue;
+                seen[ipc] = true;
+                int op = ops[ipc];
+                int len = lens[ipc];
+                if (op == OP_INVOKESPECIAL) {
+                    int ref = u2(code, ipc + 1);
+                    if (ref > 0 && ref < redirected.length && redirected[ref] && newClass.equals(redirectOwner[ref])) {
+                        initPc = ipc;
+                        continue;
+                    }
+                    if (ref > 0 && ref < b.length && b[ref] > 0 && b[ref] < poolUtf8.length) {
+                        int natName = a[b[ref]];
+                        if (natName > 0 && natName < poolUtf8.length && "<init>".equals(poolUtf8[natName])) {
+                            bad = true; // a different constructor call inside the argument code
+                            break;
+                        }
+                    }
+                    work.push(ipc + len); // private/super method call: not a construction, keep scanning
+                    continue;
+                }
+                if (op == OP_NEW || op == 0xbf || (op >= 0xac && op <= 0xb1) || op == 0xa9 || op == 0xa8 || op == 0xc9) {
+                    bad = true;
+                    break;
+                }
+                if ((op >= 0x99 && op <= 0xa7) || op == 0xc6 || op == 0xc7) {
+                    int t = ipc + s2(code, ipc + 1);
+                    if (t <= newPc || t >= codeLen) {
+                        bad = true;
+                        break;
+                    }
+                    targets.add(t);
+                    work.push(t);
+                    if (op != 0xa7) work.push(ipc + len);
+                    continue;
+                }
+                if (op == 0xaa || op == 0xab) { // tableswitch / lookupswitch
+                    int p = ipc + 1 + ((4 - ((ipc + 1) % 4)) % 4);
+                    int swEnd = ipc + len;
+                    int[] swTargets;
+                    if (op == 0xaa) {
+                        if (p + 12 > swEnd) {
+                            bad = true;
+                            break;
+                        }
+                        int low = s4(code, p + 4);
+                        int high = s4(code, p + 8);
+                        if (high < low || (long) p + 12 + 4L * ((long) high - low + 1) > swEnd) {
+                            bad = true;
+                            break;
+                        }
+                        int n = high - low + 1;
+                        swTargets = new int[n + 1];
+                        swTargets[0] = ipc + s4(code, p);
+                        for (int t = 0; t < n; t++) swTargets[t + 1] = ipc + s4(code, p + 12 + 4 * t);
+                    } else {
+                        if (p + 8 > swEnd) {
+                            bad = true;
+                            break;
+                        }
+                        int np = s4(code, p + 4);
+                        if (np < 0 || (long) p + 8 + 8L * np > swEnd) {
+                            bad = true;
+                            break;
+                        }
+                        swTargets = new int[np + 1];
+                        swTargets[0] = ipc + s4(code, p);
+                        for (int t = 0; t < np; t++) swTargets[t + 1] = ipc + s4(code, p + 8 + 8 * t + 4);
+                    }
+                    for (int t : swTargets) {
+                        if (t <= newPc || t >= codeLen || indexAt[t] < 0) {
+                            bad = true;
+                            break;
+                        }
+                        targets.add(t);
+                        work.push(t);
+                    }
+                    if (bad) break;
+                    continue;
+                }
+                work.push(ipc + len);
+            }
+            if (bad || initPc < 0) continue;
+            for (int t : targets) {
+                if (t > initPc) {
+                    bad = true;
+                    break;
+                }
+            }
+            if (bad) continue;
+            sites.add(new RedirectSite(newPc, initPc, dup));
+        }
+        return sites;
+    }
+
+    /**
+     * Rewrites the {@code StackMapTable} of a method whose argument regions were redirected. Frames whose
+     * offset falls inside a site's argument region ({@code newPc < offset <= initPc}) and whose stack starts
+     * with the {@code uninitialized(newPc)} entries of that site (one, or two with a {@code dup}) drop those
+     * entries: a full frame is re-emitted as a full frame with the remaining stack, a
+     * {@code same_locals_1_stack_item} frame whose single item was the uninitialized value becomes a
+     * {@code same_frame}. Everything else (locals, other frames, offsets) is copied verbatim.
+     *
+     * @return the new attribute info, or null when no frame changed (or the table is not understood)
+     */
+    private static byte[] patchStackMapTable(byte[] smt, List<RedirectSite> sites) {
+        if (smt.length < 2) return null;
+        int n = u2(smt, 0);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(smt.length + 16);
+        writeU2(out, n);
+        int p = 2;
+        int prevOffset = -1;
+        boolean changed = false;
+        for (int f = 0; f < n; f++) {
+            if (p >= smt.length) return null;
+            int start = p;
+            int ft = smt[p++] & 0xff;
+            int delta;
+            int variant; // 0 same, 1 stack1, 2 stack1_ext, 3 chop, 4 same_ext, 5 append, 6 full
+            int localsStart = -1;
+            int localsEnd = -1;
+            int nLocals = 0;
+            List<int[]> stack = new ArrayList<>();
+            if (ft <= 63) {
+                delta = ft;
+                variant = 0;
+            } else if (ft <= 127) {
+                delta = ft - 64;
+                variant = 1;
+                p = readTypeInfos(smt, p, 1, stack);
+                if (p < 0) return null;
+            } else if (ft == 247) {
+                if (p + 2 > smt.length) return null;
+                delta = u2(smt, p);
+                p += 2;
+                variant = 2;
+                p = readTypeInfos(smt, p, 1, stack);
+                if (p < 0) return null;
+            } else if (ft >= 248 && ft <= 250) {
+                if (p + 2 > smt.length) return null;
+                delta = u2(smt, p);
+                p += 2;
+                variant = 3;
+            } else if (ft == 251) {
+                if (p + 2 > smt.length) return null;
+                delta = u2(smt, p);
+                p += 2;
+                variant = 4;
+            } else if (ft >= 252 && ft <= 254) {
+                if (p + 2 > smt.length) return null;
+                delta = u2(smt, p);
+                p += 2;
+                variant = 5;
+                p = readTypeInfos(smt, p, ft - 251, new ArrayList<>());
+                if (p < 0) return null;
+            } else if (ft == 255) {
+                if (p + 4 > smt.length) return null;
+                delta = u2(smt, p);
+                p += 2;
+                variant = 6;
+                nLocals = u2(smt, p);
+                p += 2;
+                localsStart = p;
+                p = readTypeInfos(smt, p, nLocals, new ArrayList<>());
+                if (p < 0) return null;
+                localsEnd = p;
+                if (p + 2 > smt.length) return null;
+                int nStack = u2(smt, p);
+                p += 2;
+                p = readTypeInfos(smt, p, nStack, stack);
+                if (p < 0) return null;
+            } else {
+                return null;
+            }
+            int end = p;
+            int frameOffset = prevOffset < 0 ? delta : prevOffset + delta + 1;
+            prevOffset = frameOffset;
+            RedirectSite hit = null;
+            for (RedirectSite site : sites) {
+                if (frameOffset > site.newPc() && frameOffset <= site.initPc()) {
+                    hit = site;
+                    break;
+                }
+            }
+            if (hit != null) {
+                // The uninitialized value(s) of this site sit somewhere in the stack: values evaluated
+                // before the `new` (a receiver, earlier arguments) are below them, argument values above.
+                int k = hit.dup() ? 2 : 1;
+                int at = -1;
+                for (int i = 0; i + k <= stack.size() && at < 0; i++) {
+                    boolean match = true;
+                    for (int j = 0; j < k; j++) {
+                        int[] ti = stack.get(i + j);
+                        if (ti[0] != 8 || ti[1] != hit.newPc()) {
+                            match = false;
+                            break;
+                        }
+                    }
+                    if (match) at = i;
+                }
+                if (at >= 0) {
+                    int remaining = stack.size() - k;
+                    if (variant == 1 || variant == 2) {
+                        if (delta <= 63) {
+                            out.write(delta);
+                        } else {
+                            out.write(251);
+                            writeU2(out, delta);
+                        }
+                        changed = true;
+                        continue;
+                    }
+                    if (variant == 6) {
+                        out.write(255);
+                        writeU2(out, delta);
+                        writeU2(out, nLocals);
+                        out.write(smt, localsStart, localsEnd - localsStart);
+                        writeU2(out, remaining);
+                        for (int i = 0; i < stack.size(); i++) {
+                            if (i >= at && i < at + k) continue;
+                            int[] ti = stack.get(i);
+                            out.write(smt, ti[2], ti[3]);
+                        }
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            out.write(smt, start, end - start);
+        }
+        if (p != smt.length) return null;
+        return changed ? out.toByteArray() : null;
+    }
+
+    /** Reads {@code count} verification_type_info structures into {@code out} as {tag, extra, rawStart, rawLen}; returns the new offset or -1. */
+    private static int readTypeInfos(byte[] b, int p, int count, List<int[]> out) {
+        for (int i = 0; i < count; i++) {
+            if (p >= b.length) return -1;
+            int start = p;
+            int tag = b[p++] & 0xff;
+            int extra = 0;
+            if (tag == 7 || tag == 8) {
+                if (p + 2 > b.length) return -1;
+                extra = u2(b, p);
+                p += 2;
+            } else if (tag > 8) {
+                return -1;
+            }
+            out.add(new int[]{tag, extra, start, p - start});
+        }
+        return p;
+    }
+
+    private static void writeU2(ByteArrayOutputStream out, int v) {
+        out.write((v >> 8) & 0xff);
+        out.write(v & 0xff);
+    }
+
+    private static void writeU4(ByteArrayOutputStream out, long v) {
+        out.write((int) ((v >> 24) & 0xff));
+        out.write((int) ((v >> 16) & 0xff));
+        out.write((int) ((v >> 8) & 0xff));
+        out.write((int) (v & 0xff));
     }
 
     /** JVM instruction length in bytes ({@code pc} is relative to the start of the code array), or -1. */

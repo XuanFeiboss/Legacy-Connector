@@ -361,3 +361,15 @@ Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6
    - **构造器 → 静态工厂**：宿主 `class_2960` 的 `(String,String)` / `(String)` 构造器是 `private`，直接 `new` 会 `IllegalAccessError`。`FabricLegacyMods.constructorRedirects(classMapper)` 注册两条重定向，remapper 在 Code 属性里把 `new X; dup; args; invokespecial X.<init>` 等长改写成 `nop nop nop; nop; args; invokestatic method_60655 / method_60654`（`instructionLength` 覆盖全量 JVM 指令含 `tableswitch/lookupswitch/wide`；只走直线代码；重写后的常量池视图 `poolUtf8` 同时看原始 Utf8 与新追加 Utf8，修复 `ArrayIndexOutOfBoundsException`）。
 4. **演示模组** `legacy-demo-forge-1.12.2.jar`：`TestEntry` 写成 `implements IForgeRegistryEntry<TestEntry>`（`ResourceLocation` 类型的 `getRegistryName/setRegistryName`），`init` 里 `new ResourceLocation("forgedemo","test_entry")`、`new ResourceLocation("forgedemo:test_entry")`、`getValue/containsKey/getKey` 与 1-arg 构造器全部走通；`RegisterWatcher` 用 `setRegistryName("forgedemo","event_entry")` 在 `RegistryEvent.Register` 里注册。
 5. **验证**：双宿主 `build_fabric.py` 通过（javac 60 sources，self-check `ok (14 translations + 2 fallbacks + 9 members)`）；`smoke_server.py --mc 1.21.1` 与 `--mc 1.21.11` 均 `smoke test (…): ok`，report 行以 `event=seen=1,keys=2,iter=2,value=ok` 结尾；`javap -c` 确认 remapped `LegacyForgeDemo` 中 `new ResourceLocation("forgedemo:test_entry")` 已是 `nop; ldc; invokestatic method_60654`、双参形式已是 `ldc; ldc; invokestatic method_60655`。
+
+---
+
+## 1.12.2 修补（第四轮）：分支参数构造器重定向与生命周期事件补件
+
+1. **分支参数构造器重定向**：第三轮只认直线代码（遇到分支就停），真实 1.12.2 代码里 `new ResourceLocation(cond ? "a" : "b", path)` 这类三元参数会被漏掉。本轮把 `patchRedirectedConstructors` 换成结构化改写：
+   - `findRedirectSites`：从 `new X`（+可选 `dup`）之后对其参数区做前向抽象走查（条件跳转 / `goto` / `tableswitch` / `lookupswitch` 全部跟进；回边、另一个 `new`、`return`/`athrow`、`jsr`、别的 `<init>` 调用都放弃；参数里调用 private 实例方法的 `invokespecial` 继续走），找到配对的 `invokespecial X.<init>`（重定向过的 Methodref）后记下 `(newPc, initPc, dup)` 与区内分支目标。
+   - `patchStackMapTable`：参数区内栈图帧的栈里那串 `uninitialized(newPc)`（`dup` 时两个）被摘掉（位置不限，`aload registry` 之类的接收者可能在它下面）；`full_frame` 就地去掉条目重写、`same_locals_1_stack_item` 的单项就是它时降为 `same_frame`，其余帧逐字节照抄。
+   - `rewriteCode` / `rewriteRedirectedConstructors`：按 class 结构走字段/方法/属性，重建含站点的 `Code` 属性（`StackMapTable` 变长 → 重算属性长度与 `Code` 的 attribute_length），其余属性仍原样拷贝。指令本身长度与偏移全不变，所以行号、异常表、`LocalVariableTable` 无需改动。
+2. **Forge 生命周期事件补件**：`FMLStateEvent.getSide()`（返回到达事件的侧面）；`FMLPreInitializationEvent.getSourceFile()`（`mods/` 里的原始模组 jar，由 `FabricForgeLifecycle.run` 按类所属的 `Served` 传入；旧的双参构造器保留）。
+3. **演示模组**：`init` 新增 `branchOk` 断言（两处三元参数：`new ResourceLocation(valueOk ? "forgedemo" : "missing", valueOk ? "test_entry" : "nope")` 与 `new ResourceLocation(valueOk ? "forgedemo" : "missing_ns", "event_entry")`）；`preInit` 的 `shimSummary` 追加 `evside=SERVER,src=legacy-demo-forge-1.12.2.jar`。
+4. **验证**：双宿主 `build_fabric.py` 通过（javac 60 sources，self-check `ok (14 translations + 2 fallbacks + 9 members)`）；真实 Fabric **1.21.1** 与 **1.21.11** 专用服务端冒烟 18 项全过（JVM 校验器接受改写后的栈图），report 行含 `shim=...,bus=true,evside=SERVER,src=legacy-demo-forge-1.12.2.jar event=seen=1,keys=2,iter=2,value=ok,branch=ok`。
