@@ -17,7 +17,11 @@ This script writes that chain table. Inputs:
 Output rows: `canonicalClass TAB directSupertype[,directSupertype...]` (superclass first, then interfaces;
 supertypes that are not canonical Minecraft classes are dropped). Usage:
   python3 tools/compat/host_supers.py <server-1.21.1.jar> <client-mappings-1.21.1.txt> <yarn-mergedv2.jar>
-      <out.tsv> [host-intermediary.tsv]
+      <out.tsv> [host-intermediary.tsv] [extra-jar ...]
+
+Pass the 1.21.1 client jar as an extra jar so client-only classes (LocalPlayer -> AbstractClientPlayer ->
+Player) get a chain too: the dedicated server jar does not carry them, and 1.12.2 mods reference those
+classes (client event handlers, ClientPlayerEntity fields such as experienceLevel / motionY).
 """
 from __future__ import annotations
 
@@ -92,11 +96,14 @@ def main() -> int:
         raise SystemExit(__doc__)
     server_jar, client_txt, yarn_jar, out_path = (Path(a) for a in sys.argv[1:5])
     known: set[str] | None = None
-    if len(sys.argv) >= 6:
+    extra_jars: list[Path] = []
+    if len(sys.argv) >= 6 and sys.argv[5] != "-":
         known = set()
         for line in Path(sys.argv[5]).read_text(encoding="utf-8").splitlines():
             if line and not line.startswith("#"):
                 known.add(line.split("\t", 1)[0])
+    if len(sys.argv) >= 7:
+        extra_jars = [Path(a) for a in sys.argv[6:]]
 
     mojang_by_obf: dict[str, str] = {}
     for line in client_txt.read_text(encoding="utf-8").splitlines():
@@ -113,6 +120,9 @@ def main() -> int:
                 obf_to_inter[parts[1]] = parts[2]
 
     classes = open_server_classes(server_jar)
+    for extra in extra_jars:
+        for obf_name, data in open_server_classes(extra).items():
+            classes.setdefault(obf_name, data)
     rows: dict[str, list[str]] = {}
     parsed = skipped = 0
     for obf_name, data in classes.items():

@@ -1,0 +1,10 @@
+# Field-read -> getter redirects (canonical 1.21.1 keys).
+# A 1.12.2 mod reads a public field the host no longer has as a field but exposes through a getter with the
+# same value type (Entity.posX/posY/posZ -> getX()/getY()/getZ(), Entity.dead -> isRemoved()). The Fabric
+# rewriter turns only the `getfield` / `getstatic` instructions that reference such a field into the getter
+# call (same instruction length, same stack effect); a `putfield` on the same field is left alone.
+# Format: canonicalOwner|canonicalFieldName|canonicalFieldDescriptor<TAB>canonicalGetterName
+net/minecraft/world/entity/Entity|x|D	getX
+net/minecraft/world/entity/Entity|y|D	getY
+net/minecraft/world/entity/Entity|z|D	getZ
+net/minecraft/world/entity/Entity|removed|Z	isRemoved

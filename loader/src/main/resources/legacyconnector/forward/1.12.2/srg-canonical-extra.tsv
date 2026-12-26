@@ -12,3 +12,7 @@ func_77964_b	setDamageValue
 func_70690_d	addEffect
 # Entity.remove() -> Entity.discard() (the 1.16.5 intermediary id method_5650()V no longer exists in 1.21.1)
 func_70106_y	discard
+# Entity.getPosition() -> Entity.blockPosition() (declared on the EntityAccess interface; host lookup walks the chain)
+func_180425_c@net/minecraft/world/entity/Entity	blockPosition
+# EntityLookHelper.updateRotation(float,float,float) -> LookControl.rotateTowards(float,float,float) (AI Improvements)
+func_75652_a	rotateTowards

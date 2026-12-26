@@ -164,6 +164,7 @@ public final class FabricLegacyMods {
         int changed = 0;
         java.util.function.UnaryOperator<String> classMapper = name -> layer.translate(mod.sourceVersion(), name);
         ClassFileRemapper.ConstructorRedirect redirects = constructorRedirects(classMapper);
+        ClassFileRemapper.FieldGetterRedirect fieldGetters = (owner, name, desc) -> members.remapFieldGetter(mod.sourceVersion(), owner, name, desc);
         try (ZipFile in = new ZipFile(mod.jar().toFile()); ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(outJar))) {
             Enumeration<? extends ZipEntry> entries = in.entries();
             while (entries.hasMoreElements()) {
@@ -176,7 +177,8 @@ public final class FabricLegacyMods {
                 if (entry.getName().endsWith(".class")) {
                     classes++;
                     String ownName = entry.getName().substring(0, entry.getName().length() - ".class".length());
-                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, memberMapperFor(mod, members, ownName, data), redirects);
+                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, memberMapperFor(mod, members, ownName, data), redirects,
+                            fieldGetters, overrideRenamer(mod, members, data));
                     if (remapped != data) {
                         changed++;
                         data = remapped;
@@ -201,12 +203,30 @@ public final class FabricLegacyMods {
     private static ClassFileRemapper.MemberMapper memberMapperFor(LegacyMod mod, FabricHostMembers members, String ownName, byte[] data) {
         String superName = ClassFileRemapper.superName(data);
         java.util.Set<String> declared = ClassFileRemapper.declaredMethodNames(data);
+        ClassFileRemapper.OwnMethodRenamer renamer = overrideRenamer(mod, members, data);
         return (owner, name, desc) -> {
             if (owner.equals(ownName)) {
+                String overridden = renamer.map(name, desc, 0);
+                if (overridden != null) return overridden;
                 if (name.startsWith("func_") && declared.contains(name)) return null;
                 return members.remapInheritedMember(mod.sourceVersion(), superName, name, desc);
             }
             return members.remapMember(mod.sourceVersion(), owner, name, desc);
+        };
+    }
+
+    /**
+     * A method the legacy class declares under an SRG name that overrides a method of its Minecraft
+     * superclass ({@code FixedEntityLookHelper.func_75649_a()V} overrides {@code EntityLookHelper.tick()}).
+     * To be an override on the host the declaration itself must take the host name, and self-references
+     * through the class's own name must follow it; static and private methods are never overrides.
+     */
+    private static ClassFileRemapper.OwnMethodRenamer overrideRenamer(LegacyMod mod, FabricHostMembers members, byte[] data) {
+        String superName = ClassFileRemapper.superName(data);
+        if (superName == null) return null;
+        return (name, desc, access) -> {
+            if (!name.startsWith("func_") || (access & 0x000a) != 0) return null; // static (0x8) / private (0x2)
+            return members.remapInheritedMember(mod.sourceVersion(), superName, name, desc);
         };
     }
 

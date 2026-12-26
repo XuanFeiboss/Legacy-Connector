@@ -56,6 +56,27 @@ public final class ClassFileRemapper {
         String[] map(String owner, String desc);
     }
 
+    /**
+     * Maps a field read ({@code getfield} / {@code getstatic}) of a field the host no longer has as a
+     * field to a host getter with the same value type, or null. Returns {@code {getterName, getterDescriptor}}
+     * already in host (mapped) name space. The getter replaces the field instruction in place (same length,
+     * same stack effect), so stack map frames stay valid.
+     */
+    @FunctionalInterface
+    public interface FieldGetterRedirect {
+        String[] map(String owner, String name, String desc);
+    }
+
+    /**
+     * Maps a method the legacy class declares itself to the host name it must carry to override a host
+     * superclass method ({@code FixedEntityLookHelper.func_75649_a()V} -> {@code LookControl.tick()}), or
+     * null to keep the declared name. Gets the declared name, declared descriptor and access flags.
+     */
+    @FunctionalInterface
+    public interface OwnMethodRenamer {
+        String map(String name, String desc, int access);
+    }
+
     /** Remaps class references only (member names are left untouched). */
     public static byte[] remap(byte[] classBytes, UnaryOperator<String> classNameMapper) throws IOException {
         return remap(classBytes, classNameMapper, null, null);
@@ -85,6 +106,21 @@ public final class ClassFileRemapper {
             UnaryOperator<String> classNameMapper,
             MemberMapper memberMapper,
             ConstructorRedirect redirects)
+            throws IOException {
+        return remap(classBytes, classNameMapper, memberMapper, redirects, null, null);
+    }
+
+    /**
+     * Full remap: class references, member names, redirected constructors, field-read -> getter redirects
+     * and renaming of declared methods that override a host superclass method.
+     */
+    public static byte[] remap(
+            byte[] classBytes,
+            UnaryOperator<String> classNameMapper,
+            MemberMapper memberMapper,
+            ConstructorRedirect redirects,
+            FieldGetterRedirect fieldGetters,
+            OwnMethodRenamer ownMethods)
             throws IOException {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(classBytes));
         if (in.readInt() != 0xCAFEBABE) throw new IOException("not a class file");
@@ -152,6 +188,26 @@ public final class ClassFileRemapper {
             }
         }
 
+        // Pre-pass: Fieldrefs whose field name is not remapped to a host field may still be readable through a
+        // host getter (field -> getter redirect). Recorded per Fieldref as {getterName, getterDesc}.
+        String[][] getterTarget = new String[count][];
+        boolean anyGetter = false;
+        if (fieldGetters != null) {
+            for (int i = 1; i < count; i++) {
+                if (tags[i] != 9 || memberName[i] != null) continue; // CONSTANT_Fieldref not renamed to a host field
+                String owner = utf8[a[a[i]]];
+                int nat = b[i];
+                String name = utf8[a[nat]];
+                String desc = utf8[b[nat]];
+                String[] g = fieldGetters.map(owner, name, desc);
+                if (g != null) {
+                    getterTarget[i] = g;
+                    anyGetter = true;
+                }
+            }
+        }
+        int[] getterRef = new int[count]; // Fieldref pool index -> appended Methodref pool index (0 = none)
+
         // Pre-pass: constructor calls the redirect maps ({@code <init>} refs). Recorded per Methodref.
         String[] redirectName = new String[count];
         String[] redirectDesc = new String[count];
@@ -172,7 +228,13 @@ public final class ClassFileRemapper {
             }
         }
 
+        for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1 && anyGetter) {
+            // Fieldref -> appended Methodref(getter): the Fieldref itself stays intact for any putfield.
+        }
         for (int i = 1; i < count; i++) {
+            if (pass == 0 && (tags[i] == 9 || tags[i] == 10 || tags[i] == 11)) continue;
+            if (pass == 1 && !(tags[i] == 9 || tags[i] == 10 || tags[i] == 11)) continue;
             switch (tags[i]) {
                 case 7 -> { // CONSTANT_Class
                     String name = utf8[a[i]];
@@ -208,6 +270,16 @@ public final class ClassFileRemapper {
                         changed[0] = true;
                         break;
                     }
+                    if (tags[i] == 9 && getterTarget[i] != null) {
+                        int nameIdx = intern(getterTarget[i][0], utf8Index, appended, count);
+                        int descIdx = intern(getterTarget[i][1], utf8Index, appended, count);
+                        int natIdx = appendNameAndType(nameIdx, descIdx, appended, count);
+                        int refIdx = count + appended.size();
+                        appended.add(new Ref(a[i], natIdx));
+                        getterRef[i] = refIdx;
+                        changed[0] = true;
+                        break;
+                    }
                     if (memberName[i] == null) break;
                     int nat = b[i];
                     String desc = remappedDesc[nat] != null ? remappedDesc[nat] : utf8[b[nat]];
@@ -219,6 +291,7 @@ public final class ClassFileRemapper {
                 default -> {
                 }
             }
+        }
         }
 
         // The class's own field/method descriptors are plain CONSTANT_Utf8 in the class structure (not
@@ -238,6 +311,26 @@ public final class ClassFileRemapper {
             }
         }
 
+        // Methods this class declares that override a host superclass method: rename the declaration itself
+        // (method_info name_index -> appended Utf8) so the JVM treats it as the override.
+        Map<Integer, Integer> ownMethodNames = new java.util.LinkedHashMap<>();
+        if (ownMethods != null) {
+            for (int[] header : ownMethodHeaders(tail)) {
+                int access = header[0];
+                int nameOff = header[1];
+                int descOff = header[2];
+                int nameIdx = u2(tail, nameOff);
+                int descIdx = u2(tail, descOff);
+                if (nameIdx <= 0 || nameIdx >= count || tags[nameIdx] != 1) continue;
+                if (descIdx <= 0 || descIdx >= count || tags[descIdx] != 1) continue;
+                String renamed = ownMethods.map(utf8[nameIdx], utf8[descIdx], access);
+                if (renamed != null && !renamed.equals(utf8[nameIdx])) {
+                    ownMethodNames.put(nameOff, intern(renamed, utf8Index, appended, count));
+                    patched[0] = true;
+                }
+            }
+        }
+
         // Redirected constructors: in every method's Code attribute turn `new X; dup; args; invokespecial
         // X.<init>` into `nop nop nop; nop; args; invokestatic factory`. Every patched instruction keeps its
         // position and byte length, so branch offsets, line numbers and exception tables stay valid; branch
@@ -248,24 +341,36 @@ public final class ClassFileRemapper {
         byte[] workTail = tail;
         if (patched[0]) {
             workTail = tail.clone();
+            for (Map.Entry<Integer, Integer> e : ownMethodNames.entrySet()) {
+                int off = e.getKey();
+                if (off + 2 > workTail.length) continue;
+                workTail[off] = (byte) (e.getValue() >> 8);
+                workTail[off + 1] = (byte) (int) e.getValue();
+            }
             for (int off = 0; off < ownDescriptor.length - 1; off++) {
                 if (ownDescriptor[off] == 0) continue;
                 workTail[off] = (byte) (ownDescriptor[off] >> 8);
                 workTail[off + 1] = (byte) ownDescriptor[off];
             }
         }
-        if (anyRedirected) {
-            // Constant pool view after the rewrite pass: original Utf8 entries + the Utf8 entries appended above.
-            String[] poolUtf8 = new String[count + appended.size()];
+        // Constant pool view after the rewrite pass: original Utf8 entries + the Utf8 entries appended above.
+        String[] poolUtf8 = null;
+        if (anyRedirected || anyGetter) {
+            poolUtf8 = new String[count + appended.size()];
             System.arraycopy(utf8, 0, poolUtf8, 0, count);
             for (int k = 0; k < appended.size(); k++) {
                 if (appended.get(k) instanceof String str) poolUtf8[count + k] = str;
             }
+        }
+        if (anyRedirected) {
             java.util.Set<String> owners = new java.util.HashSet<>();
             for (int i = 1; i < count; i++) {
                 if (redirected[i]) owners.add(redirectOwner[i]);
             }
             workTail = rewriteRedirectedConstructors(workTail, poolUtf8, tags, a, b, redirected, redirectOwner, owners);
+        }
+        if (anyGetter) {
+            workTail = patchFieldReads(workTail, poolUtf8, getterRef);
         }
 
         if (!changed[0] && !patched[0] && workTail == tail) return classBytes;
@@ -303,6 +408,10 @@ public final class ClassFileRemapper {
             if (entry instanceof String s) {
                 out.writeByte(1);
                 out.writeUTF(s);
+            } else if (entry instanceof Ref ref) {
+                out.writeByte(10); // CONSTANT_Methodref
+                out.writeShort(ref.classIdx);
+                out.writeShort(ref.natIdx);
             } else {
                 int[] nat = (int[]) entry;
                 out.writeByte(12);
@@ -864,6 +973,85 @@ public final class ClassFileRemapper {
                 return -1;
             }
         }
+    }
+
+    /** Appended CONSTANT_Methodref entry: {@code class_index}, {@code name_and_type_index}. */
+    private record Ref(int classIdx, int natIdx) {}
+
+    /** Headers of the methods {@code tail} declares: each {@code {access_flags, name_index offset, descriptor_index offset}}. */
+    private static List<int[]> ownMethodHeaders(byte[] tail) {
+        List<int[]> out = new ArrayList<>();
+        if (tail.length < 10) return out;
+        int p = skipFieldsOnly(tail, 8 + 2 * u2(tail, 6));
+        if (p < 0 || p + 2 > tail.length) return out;
+        int methods = u2(tail, p);
+        p += 2;
+        for (int m = 0; m < methods; m++) {
+            if (p + 8 > tail.length) return out;
+            out.add(new int[]{u2(tail, p), p + 2, p + 4});
+            int attributes = u2(tail, p + 6);
+            p += 8;
+            for (int k = 0; k < attributes; k++) {
+                if (p + 6 > tail.length) return out;
+                long length = u4(tail, p + 2);
+                if (length > tail.length - p - 6) return out;
+                p += 6 + (int) length;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Field-read -> getter redirect: in every method's {@code Code} attribute, a {@code getfield} /
+     * {@code getstatic} whose constant-pool operand is a redirected Fieldref becomes {@code invokevirtual} /
+     * {@code invokestatic} of the appended getter Methodref. Opcode and both operands keep their byte
+     * lengths and the stack effect is identical (pop receiver, push value), so branch offsets, exception
+     * tables, line numbers and stack map frames stay valid. Returns the same array when nothing matched.
+     */
+    private static byte[] patchFieldReads(byte[] tail, String[] poolUtf8, int[] getterRef) {
+        if (tail.length < 10) return tail;
+        int q = skipFieldsOnly(tail, 8 + 2 * u2(tail, 6));
+        if (q < 0 || q + 2 > tail.length) return tail;
+        int methods = u2(tail, q);
+        q += 2;
+        byte[] out = null;
+        for (int m = 0; m < methods; m++) {
+            if (q + 8 > tail.length) return tail;
+            int attributes = u2(tail, q + 6);
+            q += 8;
+            for (int k = 0; k < attributes; k++) {
+                if (q + 6 > tail.length) return tail;
+                long length = u4(tail, q + 2);
+                if (length > tail.length - q - 6) return tail;
+                int nameIdx = u2(tail, q);
+                String attrName = nameIdx > 0 && nameIdx < poolUtf8.length ? poolUtf8[nameIdx] : null;
+                int body = q + 6;
+                if ("Code".equals(attrName) && length >= 12) {
+                    int codeLen = (int) u4(tail, body + 4);
+                    if (codeLen > 0 && 8L + codeLen <= length) {
+                        int codeStart = body + 8;
+                        int pc = 0;
+                        while (pc < codeLen) {
+                            int len = instructionLength(tail, codeStart, pc, codeLen);
+                            if (len <= 0) break;
+                            int op = tail[codeStart + pc] & 0xff;
+                            if ((op == 0xb4 || op == 0xb2) && len == 3) {
+                                int ref = u2(tail, codeStart + pc + 1);
+                                if (ref > 0 && ref < getterRef.length && getterRef[ref] != 0) {
+                                    if (out == null) out = tail.clone();
+                                    out[codeStart + pc] = (byte) (op == 0xb4 ? 0xb6 : 0xb8);
+                                    out[codeStart + pc + 1] = (byte) (getterRef[ref] >> 8);
+                                    out[codeStart + pc + 2] = (byte) getterRef[ref];
+                                }
+                            }
+                            pc += len;
+                        }
+                    }
+                }
+                q += 6 + (int) length;
+            }
+        }
+        return out != null ? out : tail;
     }
 
     private static int intern(String value, Map<String, Integer> utf8Index, List<Object> appended, int count) {

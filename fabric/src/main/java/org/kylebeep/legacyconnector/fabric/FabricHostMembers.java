@@ -58,17 +58,24 @@ public final class FabricHostMembers {
     public static final String INTERMEDIARY_RESOURCE = "legacyconnector/fabric/host-intermediary-members.tsv";
     /** Classpath location of the committed canonical class -> direct supertypes table. */
     public static final String SUPERS_RESOURCE = "legacyconnector/fabric/host-supers.tsv";
+    /** Classpath location of the committed canonical field -> canonical getter redirect table. */
+    public static final String FIELD_GETTERS_RESOURCE = "legacyconnector/forward/1.12.2/field-getters.tsv";
 
     private final Map<String, String> srgToCanonical;
     private final Map<String, String> canonicalToIntermediary;
     private final Map<String, List<String>> directSupers;
+    private final Map<String, String> fieldGetters;
+    private final Map<String, String> canonicalClassesToHost;
     private final TranslationLayer layer;
 
     private FabricHostMembers(Map<String, String> srgToCanonical, Map<String, String> canonicalToIntermediary,
-            Map<String, List<String>> directSupers, TranslationLayer layer) {
+            Map<String, List<String>> directSupers, Map<String, String> fieldGetters,
+            Map<String, String> canonicalClassesToHost, TranslationLayer layer) {
         this.srgToCanonical = srgToCanonical;
         this.canonicalToIntermediary = canonicalToIntermediary;
         this.directSupers = directSupers;
+        this.fieldGetters = fieldGetters;
+        this.canonicalClassesToHost = canonicalClassesToHost;
         this.layer = layer;
     }
 
@@ -76,7 +83,8 @@ public final class FabricHostMembers {
     public static FabricHostMembers load(TranslationLayer layer) {
         Map<String, String> srg = new HashMap<>(loadTsv(SRG_RESOURCE));
         srg.putAll(loadTsvOptional(SRG_EXTRA_RESOURCE));
-        return new FabricHostMembers(Map.copyOf(srg), loadTsv(INTERMEDIARY_RESOURCE), loadSupers(), layer);
+        return new FabricHostMembers(Map.copyOf(srg), loadTsv(INTERMEDIARY_RESOURCE), loadSupers(),
+                loadTsvOptional(FIELD_GETTERS_RESOURCE), FabricHostNames.load(), layer);
     }
 
     /**
@@ -105,6 +113,31 @@ public final class FabricHostMembers {
         return resolve(sourceVersion, canonicalSuper, name, desc);
     }
 
+    /**
+     * Field-read redirect: a 1.12.2 mod reads a field the host only exposes through a getter with the same
+     * value type ({@code Entity.posX} -> {@code getX()}, {@code Entity.dead} -> {@code isRemoved()}). Returns
+     * {@code {intermediaryGetterName, intermediaryGetterDescriptor}} already in host name space, or null.
+     */
+    public String[] remapFieldGetter(String sourceVersion, String owner, String name, String desc) {
+        if (!name.startsWith("field_") || fieldGetters.isEmpty()) return null;
+        String canonicalOwner = layer.canonical(sourceVersion, owner);
+        String canonicalName = srgToCanonical.get(name + '@' + canonicalOwner);
+        if (canonicalName == null) canonicalName = srgToCanonical.get(name);
+        if (canonicalName == null) return null;
+        UnaryOperator<String> canonical = n -> layer.canonical(sourceVersion, n);
+        String canonicalDesc = rewriteDescriptor(desc, canonical);
+        // The field may be declared on a superclass (EntityLiving.posX is Entity.x); walk the chain for the key.
+        String keySuffix = '|' + canonicalName + '|' + canonicalDesc;
+        String declaringOwner = findAlongSupers(canonicalOwner, keySuffix, fieldGetters);
+        if (declaringOwner == null) return null;
+        String getter = fieldGetters.get(declaringOwner + keySuffix);
+        String getterDesc = "()" + canonicalDesc;
+        String intermediaryName = lookup(declaringOwner, getter, getterDesc);
+        if (intermediaryName == null) return null;
+        String hostDesc = rewriteDescriptor(getterDesc, n -> canonicalClassesToHost.getOrDefault(n, n));
+        return new String[]{intermediaryName, hostDesc};
+    }
+
     private String resolve(String sourceVersion, String canonicalOwner, String name, String desc) {
         String canonicalName = srgToCanonical.get(name + '@' + canonicalOwner);
         if (canonicalName == null) canonicalName = srgToCanonical.get(name);
@@ -112,6 +145,21 @@ public final class FabricHostMembers {
         UnaryOperator<String> canonical = n -> layer.canonical(sourceVersion, n);
         String canonicalDesc = rewriteDescriptor(desc, canonical);
         return lookup(canonicalOwner, canonicalName, canonicalDesc);
+    }
+
+    /** Breadth-first over the canonical superclass / interface chain: first owner whose {@code map} has {@code suffix}, or null. */
+    private String findAlongSupers(String canonicalOwner, String suffix, Map<String, String> map) {
+        if (map.containsKey(canonicalOwner + suffix)) return canonicalOwner;
+        Set<String> seen = new HashSet<>();
+        seen.add(canonicalOwner);
+        Deque<String> queue = new ArrayDeque<>(directSupers.getOrDefault(canonicalOwner, List.of()));
+        while (!queue.isEmpty()) {
+            String owner = queue.poll();
+            if (!seen.add(owner)) continue;
+            if (map.containsKey(owner + suffix)) return owner;
+            queue.addAll(directSupers.getOrDefault(owner, List.of()));
+        }
+        return null;
     }
 
     /** Direct host row first, then breadth-first over the canonical superclass / interface chain. */

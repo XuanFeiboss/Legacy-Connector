@@ -101,6 +101,7 @@ RULE_TABLES = [
 MEMBER_TABLES = [
     "forward/1.12.2/srg-canonical.tsv",
     "forward/1.12.2/srg-canonical-extra.tsv",
+    "forward/1.12.2/field-getters.tsv",
     "fabric/host-supers.tsv",
 ]
 

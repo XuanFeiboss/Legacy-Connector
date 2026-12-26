@@ -100,6 +100,29 @@ public final class FabricSelfCheck {
         if (nonMinecraft != null) {
             failures.add(new String[] {"non-Minecraft superclass", "null", nonMinecraft});
         }
+        // client-only classes: the hierarchy table covers the client jar too (LocalPlayer -> ... -> Player),
+        // so a client handler naming ClientPlayerEntity fields / methods resolves through the chain
+        checkMember(members, failures, "1.12.2", "net/minecraft/client/entity/EntityPlayerSP", "field_71068_ca",
+                "I", "field_7520"); // experienceLevel declared on Player
+        checkMember(members, failures, "1.12.2", "net/minecraft/client/entity/EntityPlayerSP", "func_184614_ca",
+                "()Lnet/minecraft/item/ItemStack;", "method_6047"); // getHeldItem -> LivingEntity.getMainHandItem
+        // extra rows found by real mods: Entity.getPosition -> Entity.blockPosition() (EntityAccess method),
+        // EntityLookHelper.updateRotation -> LookControl.rotateTowards
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/Entity", "func_180425_c",
+                "()Lnet/minecraft/util/math/BlockPos;", "method_24515");
+        boolean host1211 = !"1.21.1".equals(FabricHostNames.hostVersion());
+        if (!host1211) { // LookControl.rotateTowards is gone in 1.21.11 (the host table filters the row out)
+            checkMember(members, failures, "1.12.2", "net/minecraft/entity/ai/EntityLookHelper", "func_75652_a",
+                    "(FFF)F", "method_6229");
+        }
+        // field-read -> getter redirects: Entity.posX -> getX()D, Entity.dead -> isRemoved()Z
+        checkGetter(members, failures, "net/minecraft/entity/Entity", "field_70165_t", "D", "method_23317", "()D");
+        checkGetter(members, failures, "net/minecraft/entity/Entity", "field_70161_v", "D", "method_23321", "()D");
+        if (!host1211) { // Entity.isRemoved is gone in 1.21.11
+            checkGetter(members, failures, "net/minecraft/entity/Entity", "field_70128_L", "Z", "method_31481", "()Z");
+        }
+        String[] noGetter = members.remapFieldGetter("1.12.2", "net/minecraft/entity/Entity", "field_70181_x", "D");
+        if (noGetter != null) failures.add(new String[] {"no getter for Entity.motionY", "null", noGetter[0] + noGetter[1]});
 
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
@@ -107,7 +130,8 @@ public final class FabricSelfCheck {
             }
             System.exit(1);
         }
-        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 16 members)");
+        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 20 members + "
+                + (host1211 ? "2" : "3") + " field getters)");
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {
@@ -120,6 +144,15 @@ public final class FabricSelfCheck {
         String actual = members.remapMember(version, owner, name, desc);
         if (!expected.equals(actual)) {
             failures.add(new String[] {"member " + owner + "#" + name + desc, expected, String.valueOf(actual)});
+        }
+    }
+
+    private static void checkGetter(FabricHostMembers members, List<String[]> failures, String owner,
+            String name, String desc, String expectedName, String expectedDesc) {
+        String[] actual = members.remapFieldGetter("1.12.2", owner, name, desc);
+        if (actual == null || !expectedName.equals(actual[0]) || !expectedDesc.equals(actual[1])) {
+            failures.add(new String[] {"field getter " + owner + "#" + name + ":" + desc, expectedName + expectedDesc,
+                    actual == null ? "null" : actual[0] + actual[1]});
         }
     }
 }

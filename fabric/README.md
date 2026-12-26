@@ -29,9 +29,10 @@ Minecraft **Fabric** 模组形态：把加载期翻译层（单一类规则）�
 | `legacyconnector/fabric/host-intermediary.tsv` | canonical 类名 → 宿主 intermediary 类名 | 8,262 行（全保留） | 7,710 行（丢 552 个 1.21.11 已不存在的类） |
 | `legacyconnector/fabric/host-intermediary-members.tsv` | canonical `owner\|name\|desc` → 宿主 intermediary 成员名 | 84,487 行（全保留） | 70,131 行（3,223 条 owner 类已删、11,133 条成员消失/改形） |
 | `legacyconnector/fabric/host.txt` | 宿主 MC 版本（日志/自检读它） | `1.21.1` | `1.21.11` |
-| `legacyconnector/fabric/host-supers.tsv`（提交在 `loader/.../resources`） | canonical 1.21.1 类 → 直接超类 + 接口（继承成员回溯用） | 6,143 类 | 同左（按宿主成员表命中） |
+| `legacyconnector/fabric/host-supers.tsv`（提交在 `loader/.../resources`） | canonical 1.21.1 类 → 直接超类 + 接口（继承成员回溯用；服务端 jar + 客户端 jar 合并，含客户端类 `LocalPlayer → AbstractClientPlayer → Player`） | 8,262 类（全部 canonical 类） | 同左（按宿主成员表命中） |
 | `legacyconnector/forward/1.12.2/srg-canonical.tsv`（提交在 `loader/.../resources`） | SRG id → **canonical 1.21.1** Mojang 成员名（含 `srg@canonicalOwner` 消歧行） | 40,387 行 | 同左（再经宿主成员表过滤） |
-| `legacyconnector/forward/1.12.2/srg-canonical-extra.tsv`（提交） | 真实 1.12.2 模组探针发现的少量手工补行（覆盖/补充生成行） | 6 行 | 同左 |
+| `legacyconnector/forward/1.12.2/srg-canonical-extra.tsv`（提交） | 真实 1.12.2 模组探针发现的少量手工补行（覆盖/补充生成行） | 8 行 | 同左 |
+| `legacyconnector/forward/1.12.2/field-getters.tsv`（提交） | canonical `owner\|field\|desc` → canonical getter 名（字段读改调用 getter 用：`Entity.x:D → getX`、`Entity.removed:Z → isRemoved`） | 4 行 | 同左（按宿主成员表命中） |
 
 `srg-canonical.tsv` 由 `tools/compat/srg_canonical.py` 生成（输入：MCPConfig 1.16.5 + intermediary-1.16.5-v2、MCPConfig 1.14.4 + intermediary-1.14.4-v2、Mojang 1.21.1 `client.txt`、Yarn 1.21.1 mergedv2、旧 `srg-mojang.tsv` 回退）：
 
@@ -75,7 +76,11 @@ SRG id ──1.16.5 joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2
        `SRG 名 → canonical 1.21.1 Mojang 名`（`func_*`/`field_*`，冲突 id 用 `id@canonicalOwner` 行）→ `canonical owner|canonical 名|canonical desc` → 宿主 intermediary 成员名；
        命中时**按引用复制**一个 `NameAndType`（不原地改共享项）。`InvokeDynamic` 与 `Signature` 不改。
        **继承成员回溯**：1.12.2 字节码常把继承成员写在子类 owner 上（`EntityLiving.field_70714_bg`、`World.getBlockEntity`、`IBlockState.getBlock`），而宿主表键在声明类上；
-       直接查不到时沿 `host-supers.tsv` 的 canonical 超类/接口链 BFS 查（`Mob → LivingEntity → Entity`、`Level → LevelAccessor → BlockGetter`、`BlockState → BlockBehaviour$BlockStateBase`）。
+       直接查不到时沿 `host-supers.tsv` 的 canonical 超类/接口链 BFS 查（`Mob → LivingEntity → Entity`、`Level → LevelAccessor → BlockGetter`、`BlockState → BlockBehaviour$BlockStateBase`、`LocalPlayer → AbstractClientPlayer → Player`）。
+       **字段读 → getter 重定向**（`FabricHostMembers.remapFieldGetter`）：字段在宿主没有字段但有同值类型的 getter 时（`Entity.field_70165_t posX:D → getX()D = method_23317`、`field_70128_L dead:Z → isRemoved()Z = method_31481`），
+       `ClassFileRemapper` 把引用该 Fieldref 的 `getfield` / `getstatic` 指令**原地**改成 `invokevirtual` / `invokestatic`（指令长度、栈效果都不变，栈图帧无需改），原 Fieldref 留给可能的 `putfield`；查找同样沿继承链（`EntityLiving.posX` / `Player.posX` 落在 `Entity` 的行）。
+       **覆写改名**（`OwnMethodRenamer`）：模组类自己声明的 SRG 方法若与 MC 超类方法同名同描述符（`FixedEntityLookHelper.func_75649_a()V` = `EntityLookHelper.tick/ LookControl.tick = method_6231`），
+       把 `method_info.name_index` 改成宿主名并让类内 `this` 调用跟着改（静态/私有方法不改）；这样它才真的覆写宿主方法，而不是只藏在模组类里。
        **自身类 owner 的继承成员**：模组类继承 MC 类并用自己的名字引用受保护成员（`FixedEntityLookHelper.field_75659_a` = `EntityLookHelper.entity`）时，
        `FabricLegacyMods.memberMapperFor` 用 `ClassFileRemapper.superName` 拿到源超类，交给 `FabricHostMembers.remapInheritedMember` 按超类的 canonical 链解析；
        该类自己声明的方法（`declaredMethodNames`）保持原名（覆写重命名尚未做，见边界）。
@@ -104,6 +109,8 @@ SRG id ──1.16.5 joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2
 
 | 类 | 内容 |
 |---|---|
+| `common/config/Config`、`common/config/ConfigManager`、`fml/client/event/ConfigChangedEvent` | `@Config` 注解族（`modid/name/category/type` + `Comment/LangKey/Name/RangeInt/RangeDouble/RequiresMcRestart/RequiresWorldRestart/Ignore/Invoke/ListType`，只提供类型，字段保持 Java 默认值）；`ConfigManager.sync(modid, Config.Type)` 打印一行日志的空操作；`ConfigChangedEvent` + `OnConfigChangedEvent`（`getModID/getConfigID/isWorldRunning/requiresMcRestart`，不派发） |
+| `event/entity/living/LivingSpawnEvent`、`event/world/BlockEvent` | 类型 shim：`LivingSpawnEvent.SpecialSpawn.getWorld(): class_1937`、`getSpawner(): class_1917`（BaseSpawner）；`BlockEvent.BreakEvent.getWorld(): class_1937`、`getPos(): class_2338`（BlockPos）；新编译期 stub `class_1917`、`class_2338`（不打进 jar），不派发 |
 | `fml/common/Mod` | `@Mod` 完整 1.12.2 注解面：`modid, name, version, mcversion, acceptableRemoteVersions, acceptedMinecraftVersions, certificateFingerprint, updateJSON, guiFactory, dependencies, customProperties, canBeDeactivated, clientSideOnly, serverSideOnly` + 嵌套 `@Mod.EventHandler`、`@Mod.InstanceFactory`、`@Mod.Instance`、`@Mod.EventBusSubscriber` |
 | `fml/common/Loader` | `Loader.isModLoaded(String)`（Fabric 模组 / 本次服务的 legacy 模组 / `minecraft` / `forge` = true）、`instance()`、`isDedicatedServer()`、模组列表 `getIndexedModList()` / `getActiveModList()` / `getModContainer(String)`（`minecraft` 版本读宿主 jar 的 `host.txt`，`forge` = `ForgeVersion.version`，Fabric 模组来自 FabricLoader，legacy 来自本次服务的模组） |
 | `fml/common/ModMetadata` | `modId` / `name` / `version` / `description` 的 getter/setter + Forge 1.12.2 公开字段 `updateJSON`、`parentMod`、`requiredMods`、`childMods`、`authorList`、`credits`、`url`、`logoFile`、`screenshots`、`clientSideOnly`、`serverSideOnly`、`autogenerated` |
@@ -141,7 +148,7 @@ Loading 5 mods:
 [legacyconnector-fabric] member translation: 35290 SRG -> canonical rows, 53382 canonical -> intermediary rows
 [legacyconnector-fabric] served legacydemoblock (legacy-demo-block-1.20.1.jar, mcversion 1.20.1): 1/1 classes remapped -> legacy-demo-block-1.20.1-1.20.1-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped -> legacy-demo-context-1.15.2-1.15.2-remapped.jar [on Knot classpath]
-[legacyconnector-fabric] served forgedemo (legacy-demo-forge-1.12.2.jar, mcversion 1.12.2): 0/10 classes remapped -> legacy-demo-forge-1.12.2-1.12.2-remapped.jar [on Knot classpath]
+[legacyconnector-fabric] served forgedemo (legacy-demo-forge-1.12.2.jar, mcversion 1.12.2): 2/10 classes remapped -> legacy-demo-forge-1.12.2-1.12.2-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] served legacydemoitem (legacy-demo-item-1.12.2.jar, mcversion 1.12.2): 1/1 classes remapped -> legacy-demo-item-1.12.2-1.12.2-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] served legacydemomember (legacy-demo-member-1.12.2.jar, mcversion 1.12.2): 1/1 classes remapped -> legacy-demo-member-1.12.2-1.12.2-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] game init: 5 legacy mod(s) served by the translation layer
@@ -198,6 +205,29 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1 --ext
 同一套探针（`/tmp` 里的离线重映射 + 未解析引用统计）对 15 个小型 1.12.2 模组跑下来：AI Improvements 未解析引用 40 → 7，Ageing Spawners 17 → 2，
 Better Than Mending 51 → 6，Jump Over Fences 19 → 4；剩下的都是宿主已删/改形的成员（见边界）。
 
+### 第二轮真实模组验收（第六轮）：AI Improvements 覆写生效 + Ageing Spawners
+
+第六轮补了客户端继承链、字段读→getter、模组覆写改名和 `@Config`/生命事件 shim 后，两个真实 1.12.2 模组同时在 **1.21.1 与 1.21.11** 真服务端通过：
+
+```
+JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1 \
+    --extra-jar /tmp/realmods/ageing-spawners.jar --extra-jar /tmp/realmods/ai-improvements.jar \
+    --expect "served ageingspawners (ageing-spawners.jar, mcversion 1.12.2)" \
+    --expect "forge lifecycle: ageingspawners (com.mrbysco.ageingspawners.AgeingSpawners, version 1.0.0, mcversion ): preInit>init>postInit (3 handlers, 1 proxy fields, 1 instance fields on SERVER)" \
+    --expect "[legacyconnector-fabric] served AI-Improvements (ai-improvements.jar, mcversion 1.12.2): 2/3 classes remapped" \
+    --expect-file config/bbm/AI_Improvements.cfg
+# 1.21.11 同样通过（--mc 1.21.11）
+```
+
+- **AI Improvements**：`FixedEntityLookHelper.func_75649_a()V` 重映射后声明为 `method_6231()`（= `LookControl.tick()`），类内 `func_75652_a` 调用变 `method_6229`（`rotateTowards`），
+  `field_75659_a`/`wantedX..Z`/`xRot/yRot` 变 `field_6361/field_6364..6362/field_5965/field_6241`，`entity.posX/posY/posZ` 读变 `method_23317/23318/23321`（`getX/Y/Z`）；
+  离线探针未解析引用 7 → **3**（剩 `field_75655_d hasWanted`（`LookControl` 已无此布尔）与 `MathHelper.sqrt(D)F`（1.21.1 `Mth.sqrt` 只有 `(F)F`））。
+  注意：`onEntityJoinWorld` 的 `putfield EntityLiving.field_70749_g`（`lookControl`，1.21.1 为 `final`）只在宿主派发 `EntityJoinWorldEvent` 时才有机会执行，本宿主不派发，保持休眠。
+- **Ageing Spawners** 1.0.0（Modrinth 真实 1.12.2 模组）：`@Config` 配置类静态初始化 + `EVENT_BUS.register` + `@Mod.EventBusSubscriber`（`SpawnerConfig$EventHandler`，`OnConfigChangedEvent` 处理器）+
+  `LivingSpawnEvent$SpecialSpawn` / `BlockEvent$BreakEvent` 订阅方法签名解析全部通过；`served ageingspawners: 2/14 classes remapped`、`preInit>init>postInit (3 handlers, 1 proxy fields, 1 instance fields on SERVER)`。
+  离线未解析引用 2（`MobSpawnerBaseLogic.getEntityId()/getPos()`，1.21.1 `BaseSpawner` 已无这两个 getter）——只在其 `SpecialSpawn` 处理器真被调用时才会触发，宿主不派发生成事件。
+- 其余真实模组探针：Better Than Mending 6 → **3**（`ClientPlayerEntity` 的 `experienceLevel/totalExperience`、`getHeldItem` 经客户端继承链修好）、Jump Over Fences 4 → **1**（坐标 getter 修好，剩 `motionY`）、Mob Sunscreen 3 → **2**（`Entity.getPosition → blockPosition` 修好）。
+
 ## 装法
 
 1. 对应宿主版本的 Fabric Loader（1.21.11 用 0.20.x）、Java 21。
@@ -232,15 +262,15 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricPreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：建翻译层、打宿主版本、调 `FabricLegacyMods.serveAll` |
 | `src/main/java/.../fabric/FabricTranslationLayer.java` | 用 `HostBinding.fabric` 构建 `TranslationLayer` 并单例持有（DCL） |
 | `src/main/java/.../fabric/FabricHostNames.java` | 读 `host.txt`（宿主版本）与 `host-intermediary.tsv`（canonical → 宿主 intermediary 类表） |
-| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员 |
+| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员；`remapFieldGetter` 读 `forward/1.12.2/field-getters.tsv` 把宿主没有的字段读改到同值类型 getter |
 | `tools/compat/srg_canonical.py` | 生成 `srg-canonical.tsv`：SRG → 1.16.5/1.14.4 intermediary → canonical 1.21.1 Mojang 名（带 `@owner` 消歧与 1.14.4 回退；两趟解析 client.txt） |
-| `tools/compat/host_supers.py` | 生成 `fabric/host-supers.tsv`：读 1.21.1 服务端 jar 类头 + Mojang client mappings + Yarn，写出 canonical 类 → 直接超类/接口 |
+| `tools/compat/host_supers.py` | 生成 `fabric/host-supers.tsv`：读 1.21.1 服务端 jar + 客户端 jar（做额外 jar 参数传入）类头 + Mojang client mappings + Yarn，写出 8,262 个 canonical 类 → 直接超类/接口 |
 | `src/main/java/.../fabric/FabricLegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射 jar（类 + 成员）、挂 Knot 类加载器 |
-| `src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符；类自身 field/method 描述符；owner 感知的成员名替换，按引用复制 NameAndType）；`ConstructorRedirect` 回调做 `new X; dup; ...; invokespecial X.<init>` → `nop; nop; ...; invokestatic 工厂` 的等长改写（直线与分支参数都支持，分支时同步改写 `StackMapTable` 并重建 `Code` 属性），无 ASM 依赖 |
+| `src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符；类自身 field/method 描述符；owner 感知的成员名替换，按引用复制 NameAndType）；`ConstructorRedirect` 回调做 `new X; dup; ...; invokespecial X.<init>` → `nop; nop; ...; invokestatic 工厂` 的等长改写（直线与分支参数都支持，分支时同步改写 `StackMapTable` 并重建 `Code` 属性）；`FieldGetterRedirect` 把 `getfield/getstatic` 原地改成 `invokevirtual/invokestatic`（追加 getter Methodref；等长、栈效果不变）；`OwnMethodRenamer` 改 `method_info.name_index` 让覆写生效，无 ASM 依赖 |
 | `src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
 | `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook |
 | `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、注册表、网络），纯 JDK、与 MC 版本无关 |
-| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 16 条成员名：改名成员、继承链回溯、真实模组补行、自身类继承成员），每个宿主 jar 各跑一遍 |
+| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
 | `tools/fabric/build_fabric.py` | 构建脚本：canonical 表 → 宿主过滤 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`；`--extra-jar PATH` 注入下载的真实旧版模组、`--expect TEXT` / `--expect-file PATH` 追加断言） |
 
@@ -249,8 +279,10 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 - **成员名只覆盖 `func_*` / `field_*`（SRG）**：MCP 反混淆名（`getItem`）不翻（生产环境的 1.12.2 Forge 字节码写的就是 SRG id）。
   SRG → canonical 1.21.1 已走 1.16.5/1.14.4 双路线（共 28,384 个 id 拿到 1.21.1 名），仍有 11,201 个 id 只能用 1.14.4 名；
   描述符改形（如 1.12.2 实例方法 `ItemStack.isSame` 在 1.21.1 变成静态 `isSameItem(ItemStack,ItemStack)`）的成员查不到宿主行，保持原名。
-- **真实 1.12.2 模组撞到的“改形/已删成员”是下一层要做的**（第五轮探针实测，保持原名不猜）：
-  实例字段 → getter/setter 或 `Vec3 position`（`Entity.posX/posY/posZ` = `field_70165_t/u/v`、`motionY`）；方法 → 字段（`Entity.getPosition()` `func_180425_c` 在 1.21.1 是 `blockPosition` 字段）；
+- **真实 1.12.2 模组撞到的“改形/已删成员”是下一层要做的**（第五/六轮探针实测，保持原名不猜）：
+  已修：`Entity.posX/posY/posZ`（字段读 → `getX/getY/getZ`）、`Entity.dead`（→ `isRemoved()`）、`Entity.getPosition()`（→ `Entity.blockPosition()`，`EntityAccess` 接口方法）；
+  仍缺：`Entity.motionY`（需拆成 `getDeltaMovement().y` 两条指令、会变长代码）、`LookControl.hasWanted`（已无等价）、`Mth.sqrt(D)F`（需 `d2f` 插入）、
+  `World.isBlockFullCube`（`func_175678_i`）、`EntityList.getKey(Entity)` / `ItemMonsterPlacer.getEntityIdFromItem`、`World.removeEntity(Entity)`、`ItemStack.hurtAndBreak` 1.12.2 签名、`Enchantment` 旧注册表 API、`BaseSpawner.getEntityId()/getPos()`、
   `LookControl.hasWanted`（`field_75655_d`，1.21.1 已无此布尔）；`Mth.sqrt(double)` 在 1.21.1 只有 `sqrt(float)`；`MobSpawnerBaseLogic.getEntityId()/getPos()`（`func_190895_g` / `func_177221_b`，已无）；
   `IBlockState.getMaterial()`（Flattening 删了 `Material`）；`SharedMonsterAttributes.MAX_HEALTH` 等静态字段（1.21.1 改为 `Attributes` 的 `Holder`）；药水 API（`Potion` → `Holder<MobEffect>`）；
   `World.getTileEntity()` 的 `TileEntity` 参数、`IBlockState.getBlock()` 等**名字/描述符同形的已由继承链回溯修好**。

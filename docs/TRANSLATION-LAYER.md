@@ -416,3 +416,40 @@ Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6
    `served AI-Improvements (ai-improvements.jar, mcversion 1.12.2): 2/3 classes remapped` → `forge lifecycle: aiimprovements (...): preInit>init>postInit (4 handlers, ...)`，
    并由模组自己 `Configuration.save()` 写出非空 `config/bbm/AI_Improvements.cfg`（3 组键）；离线探针未解析引用 40 → 7，剩余为宿主已删/改形成员
    （`field_75655_d hasWanted`、`Entity.posX/posY/posZ` 字段、`Mth.sqrt(D)F`、自身声明 `func_75652_a` 保留）。
+
+
+---
+
+## 1.12.2 修补（第六轮）：客户端继承链、字段读 → getter 重定向、模组覆写改名、@Config/事件 shim
+
+1. **继承链表覆盖客户端类**：`host_supers.py` 改为可接额外 jar（把 1.21.1 官方 `client.jar` 作第 6 个参数传入），
+   `host-supers.tsv` 6,143 → **8,262** 个 canonical 类（解析 8,262，0 不可读）——补上 `LocalPlayer → AbstractClientPlayer → Player`、
+   `Minecraft → ...` 等仅客户端才有的类。此前客户端事件处理器里 `class_746`（ClientPlayerEntity）的 `experienceLevel/totalExperience`、
+   `getHeldItem` 等继承成员全部 miss（服务端 jar 没有这些类）。
+2. **字段读 → getter 重定向**（新表 `loader/src/main/resources/legacyconnector/forward/1.12.2/field-getters.tsv`，4 行）：
+   `Entity.x:D → getX`、`Entity.y:D → getY`、`Entity.z:D → getZ`、`Entity.removed:Z → isRemoved`。
+   `FabricHostMembers.remapFieldGetter(sourceVersion, owner, name, desc)` 与成员查找同样沿 `host-supers.tsv` 超类链（`EntityLiving.posX`、`Player.posX` 都落到 `Entity` 的行），
+   并用宿主的 canonical→intermediary 类表把 getter 返回类型描述符改写成宿主名空间。
+   `ClassFileRemapper` 新增 `FieldGetterRedirect`：预扫每个 `Fieldref`，未改名到宿主字段的尝试 getter 重定向；池改写阶段追加 `CONSTANT_Methodref`（新 `Ref` 条目类）而不动原 `Fieldref`；
+   再在方法的 `Code` 属性里把引用该 Fieldref 的 `getfield`(0xb4) / `getstatic`(0xb2) **原地**换成 `invokevirtual`(0xb6) / `invokestatic`(0xb8)（3 字节等长、栈效果相同：弹出接收者压入值），
+   分支偏移/异常表/行号/`StackMapTable` 全部不动；同字段的 `putfield` 保留原样（不重写写字段）。
+   为了安全，`patchFieldReads` 只扫属性名确为 `Code` 的块（按 `poolUtf8` 判名）。
+3. **模组覆写改名**（`ClassFileRemapper.OwnMethodRenamer`）：模组类自己声明的 SRG 方法若与 MC 超类方法同名同描述符，重映射时把 `method_info.name_index` 改成宿主映射名（追加 Utf8），
+   同时 `FabricLegacyMods.memberMapperFor` 对自身类 owner 的同签名引用也返回新名（静态/私有方法不改）。效果：AI Improvements 的 `FixedEntityLookHelper.func_75649_a()V`
+   重映射后声明为 `method_6231()`（= `LookControl.tick()`）真正覆写宿主方法；`FixedEntityLookHelper.func_75652_a(FFF)F` 调用变 `method_6229`（`rotateTowards`）。
+4. **手写补行再 +2**（`srg-canonical-extra.tsv` 6 → **8** 行）：`func_180425_c@net/minecraft/world/entity/Entity → blockPosition`（`Entity.getPosition()`，1.21.1 是 `EntityAccess.blockPosition()` 接口方法，经超类链命中 `method_24515`）、
+   `func_75652_a → rotateTowards`（`LookControl.rotateTowards(FFF)F = method_6229`）。
+5. **@Config 与事件 shim**：`net/minecraftforge/common/config/Config`（`modid/name/category/type` + `Comment/LangKey/Name/RangeInt/RangeDouble/RequiresMcRestart/RequiresWorldRestart/Ignore/Invoke/ListType` + `Type` 枚举）、
+   `ConfigManager.sync(String, Config.Type)`（打印日志的空操作）、`fml/client/event/ConfigChangedEvent` + `OnConfigChangedEvent`（`getModID/getConfigID/isWorldRunning/requiresMcRestart`，不派发）、
+   `event/entity/living/LivingSpawnEvent` + `SpecialSpawn`（`getWorld(): class_1937`、`getSpawner(): class_1917`）、`event/world/BlockEvent` + `BreakEvent`（`getWorld(): class_1937`、`getPos(): class_2338`）；
+   新编译期 stub `class_1917`（BaseSpawner）、`class_2338`（BlockPos），不打进 jar。
+6. **自检**：`FabricSelfCheck` 16 → **20** 条成员断言 + 字段 getter 断言（1.21.1 3 条 / 1.21.11 2 条——`isRemoved`、`rotateTowards` 在 1.21.11 宿主表已无，按宿主版本跳过）：
+   `self-check: ok (14 translations + 2 fallbacks + 20 members + 3 field getters)`（1.21.1）/ `... + 2 field getters`（1.21.11）。
+   `smoke_server.py` 的内置总线断言改为 `forge event bus: ` + `@Mod.EventBusSubscriber class(es) registered`（真实模组会多注册订阅类）。
+7. **验收（真实 Fabric 1.21.1 + 1.21.11 服务端）**：
+   - **AI Improvements 0.0.1b3**（+ Ageing Spawners 同时挂载）：`served ... 2/3 classes remapped`、`preInit>init>postInit (4 handlers ...)`、写出 `config/bbm/AI_Improvements.cfg`；离线未解析引用 7 → **3**（`hasWanted`、`Mth.sqrt(D)F`、自身声明残留）；
+     重映射后的 `FixedEntityLookHelper` 反编译确认 `public void method_6231()`，字段读为 `method_23317/23318/23321`，调用为 `method_6229`。
+   - **Ageing Spawners 1.0.0**（真实 Modrinth 1.12.2 模组）：`served ageingspawners (ageing-spawners.jar, mcversion 1.12.2): 2/14 classes remapped`、
+     `forge lifecycle: ageingspawners (...): preInit>init>postInit (3 handlers, 1 proxy fields, 1 instance fields on SERVER)`，`@Config` 配置类初始化、`EVENT_BUS.register`、`@Mod.EventBusSubscriber`（`OnConfigChangedEvent` 处理器）与
+     `LivingSpawnEvent$SpecialSpawn` / `BlockEvent$BreakEvent` 方法签名解析都通过；离线未解析引用 2（`BaseSpawner.getEntityId()/getPos()`，只在其生成事件处理器被调用时才触发）。
+   - 其他真实模组探针：Better Than Mending 6 → **3**、Jump Over Fences 4 → **1**、Mob Sunscreen 3 → **2**。
