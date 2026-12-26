@@ -318,8 +318,8 @@ DEMOS = [
         "probe": "demo.old.OldContextProbe#contextClassName",
     },
     {
-        # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit) and the event bus
-        # (MinecraftForge.EVENT_BUS.register(this) + @SubscribeEvent) against the Fabric host's Forge shims
+        # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit), @SidedProxy, @Mod.EventBusSubscriber,
+        # and the event bus (MinecraftForge.EVENT_BUS.register/post + @SubscribeEvent(priority)) against the Fabric host's shims
         "jar": "legacy-demo-forge-1.12.2.jar",
         "modid": "forgedemo",
         "name": "Legacy Forge Demo",
@@ -335,6 +335,7 @@ DEMOS = [
                 "    String version() default \"1.0\";\n"
                 "    String mcversion() default \"\";\n"
                 "    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.METHOD) @interface EventHandler {}\n"
+                "    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE) @interface EventBusSubscriber { String modid() default \"\"; }\n"
                 "}\n"
             ),
             "net/minecraftforge/fml/common/ModMetadata.java": (
@@ -343,6 +344,24 @@ DEMOS = [
                 "    public String getModId() { return \"\"; }\n"
                 "    public String getName() { return \"\"; }\n"
                 "    public String getVersion() { return \"\"; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/SidedProxy.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "import java.lang.annotation.*;\n"
+                "@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.FIELD)\n"
+                "public @interface SidedProxy { String clientSide() default \"\"; String serverSide() default \"\"; }\n"
+            ),
+            "net/minecraftforge/fml/relauncher/Side.java": (
+                "package net.minecraftforge.fml.relauncher;\n"
+                "public enum Side { CLIENT, SERVER }\n"
+            ),
+            "net/minecraftforge/fml/common/FMLCommonHandler.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "import net.minecraftforge.fml.relauncher.Side;\n"
+                "public class FMLCommonHandler {\n"
+                "    public static FMLCommonHandler instance() { return null; }\n"
+                "    public Side getSide() { return null; }\n"
                 "}\n"
             ),
             "net/minecraftforge/fml/common/event/FMLStateEvent.java": (
@@ -363,6 +382,10 @@ DEMOS = [
                 "package net.minecraftforge.fml.common.event;\n"
                 "public class FMLPostInitializationEvent extends FMLStateEvent {}\n"
             ),
+            "net/minecraftforge/fml/common/eventhandler/EventPriority.java": (
+                "package net.minecraftforge.fml.common.eventhandler;\n"
+                "public enum EventPriority { HIGHEST, HIGH, NORMAL, LOW, LOWEST }\n"
+            ),
             "net/minecraftforge/fml/common/eventhandler/Event.java": (
                 "package net.minecraftforge.fml.common.eventhandler;\n"
                 "public class Event {}\n"
@@ -378,7 +401,10 @@ DEMOS = [
                 "package net.minecraftforge.fml.common.eventhandler;\n"
                 "import java.lang.annotation.*;\n"
                 "@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.METHOD)\n"
-                "public @interface SubscribeEvent {}\n"
+                "public @interface SubscribeEvent {\n"
+                "    EventPriority priority() default EventPriority.NORMAL;\n"
+                "    boolean receiveCanceled() default false;\n"
+                "}\n"
             ),
             "net/minecraftforge/common/MinecraftForge.java": (
                 "package net.minecraftforge.common;\n"
@@ -387,11 +413,37 @@ DEMOS = [
             ),
         },
         "sources": {
+            "demo/forgedemo/IProxy.java": (
+                "package demo.forgedemo;\n"
+                "public interface IProxy { String sideName(); }\n"
+            ),
+            "demo/forgedemo/ServerProxy.java": (
+                "package demo.forgedemo;\n"
+                "public class ServerProxy implements IProxy { public String sideName() { return \"server-proxy\"; } }\n"
+            ),
+            "demo/forgedemo/ClientProxy.java": (
+                "package demo.forgedemo;\n"
+                "public class ClientProxy implements IProxy { public String sideName() { return \"client-proxy\"; } }\n"
+            ),
+            "demo/forgedemo/BusWatcher.java": (
+                "package demo.forgedemo;\n"
+                "import net.minecraftforge.fml.common.Mod;\n"
+                "import net.minecraftforge.fml.common.eventhandler.EventPriority;\n"
+                "import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;\n"
+                "@Mod.EventBusSubscriber(modid = \"forgedemo\")\n"
+                "public class BusWatcher {\n"
+                "    public static String seen = \"(none)\";\n"
+                "    @SubscribeEvent(priority = EventPriority.HIGH)\n"
+                "    public static void onPing(LegacyForgeDemo.PingEvent event) { seen = \"sub:\" + event.getMessage(); }\n"
+                "}\n"
+            ),
             "demo/forgedemo/LegacyForgeDemo.java": (
                 "package demo.forgedemo;\n"
                 "import net.minecraftforge.common.MinecraftForge;\n"
+                "import net.minecraftforge.fml.common.FMLCommonHandler;\n"
                 "import net.minecraftforge.fml.common.Mod;\n"
                 "import net.minecraftforge.fml.common.ModMetadata;\n"
+                "import net.minecraftforge.fml.common.SidedProxy;\n"
                 "import net.minecraftforge.fml.common.event.FMLInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLPostInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;\n"
@@ -403,6 +455,10 @@ DEMOS = [
                 "    private static String modId = \"?\";\n"
                 "    private static String configName = \"?\";\n"
                 "    private static String busMessage = \"(none)\";\n"
+                "    private static String proxyName = \"(none)\";\n"
+                "    private static String sideName = \"(none)\";\n"
+                "    @SidedProxy(clientSide = \"demo.forgedemo.ClientProxy\", serverSide = \"demo.forgedemo.ServerProxy\")\n"
+                "    public static IProxy proxy;\n"
                 "    public static class PingEvent extends Event {\n"
                 "        private final String message;\n"
                 "        public PingEvent(String message) { this.message = message; }\n"
@@ -413,6 +469,8 @@ DEMOS = [
                 "        ModMetadata meta = event.getModMetadata();\n"
                 "        modId = meta.getModId();\n"
                 "        configName = event.getSuggestedConfigurationFile().getName();\n"
+                "        proxyName = proxy.sideName();\n"
+                "        sideName = FMLCommonHandler.instance().getSide().name();\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
                 "        MinecraftForge.EVENT_BUS.register(this);\n"
                 "    }\n"
@@ -426,7 +484,8 @@ DEMOS = [
                 "    @SubscribeEvent\n"
                 "    public void onPing(PingEvent event) { busMessage = event.getMessage(); }\n"
                 "    public static String report() {\n"
-                "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName + \" bus=\" + busMessage;\n"
+                "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName + \" bus=\" + busMessage\n"
+                "                + \" proxy=\" + proxyName + \" side=\" + sideName + \" watcher=\" + BusWatcher.seen;\n"
                 "    }\n"
                 "}\n"
             )

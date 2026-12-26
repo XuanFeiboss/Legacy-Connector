@@ -103,9 +103,9 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric-1.21.1/smoke_server.py   # 真实
 | `.../fabric/Fabric1211LegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射、挂 Knot 类加载器 |
 | `.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符），无 ASM 依赖 |
 | `.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
-| `.../fabric/Fabric1211ForgeLifecycle.java` | 找 `@Mod` 类 → 实例化 → 按 preInit/init/postInit 调 `@Mod.EventHandler` |
-| `net/minecraftforge/fml/common/{Mod,ModMetadata}.java`、`event/FML*.java` | Forge 1.12.2 最小 shim（注解、元数据、三个生命周期事件） |
-| `net/minecraftforge/common/MinecraftForge.java`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable}.java` | Forge 1.12.2 最小事件总线 shim |
+| `.../fabric/Fabric1211ForgeLifecycle.java` | 先注册 `@Mod.EventBusSubscriber` 静态监听类 → 找 `@Mod` 类 → 实例化 → 注入 `@SidedProxy` 字段 → 按 preInit/init/postInit 调 `@Mod.EventHandler` |
+| `net/minecraftforge/fml/common/{Mod,ModMetadata,SidedProxy,FMLCommonHandler}.java`、`fml/relauncher/{Side,SideOnly}.java`、`event/FML*.java` | Forge 1.12.2 最小 shim（注解含 `@Mod.EventBusSubscriber`、元数据、三个生命周期事件、侧面/代理） |
+| `net/minecraftforge/common/MinecraftForge.java`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable,EventPriority}.java` | Forge 1.12.2 事件总线 shim：对象或 `Class` 监听器、`EventPriority` 排序、取消后仅 `receiveCanceled` 处理器 |
 | `.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
 | `tools/fabric-1.21.1/build_fabric.py` | 构建脚本（含演示 legacy mod jar 生成） |
 | `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 服务端冒烟测试 |
@@ -113,10 +113,12 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric-1.21.1/smoke_server.py   # 真实
 ## 这一版的边界（实话）
 
 - **只翻译类名**：方法/字段名（SRG / MCP 成员名）还没接。
-- **Forge API 只有最小生命周期 + 最小主事件总线 shim**：`@Mod`、`@Mod.EventHandler`、`ModMetadata`、三个生命周期事件类，
-  `MinecraftForge.EVENT_BUS`（`register`/`unregister`/`post` + `@SubscribeEvent`），`Event` 的取消/结果字段与 `@Cancelable`。
-  未模拟：监听器优先级、`receiveCanceled`、取消短路、泛型事件过滤、`@Mod.EventBusSubscriber` 自动注册、`FMLCommonHandler`。
-  仍缺的 Forge API：`@SidedProxy`、注册表（`GameRegistry`/`ForgeRegistries`）、网络（`SimpleNetworkWrapper`）、`cpw.mods.fml.*` 等。
+- **Forge API 只是最小生命周期 + 事件总线 + 侧面 shim**：`@Mod`、`@Mod.EventHandler`、`@Mod.EventBusSubscriber`（自动注册静态监听类，
+  不校验 modid/`value()` 侧过滤）、`ModMetadata`、三个生命周期事件类；`MinecraftForge.EVENT_BUS`（`register` 接受实例或 `Class`、`unregister`、`post`，
+  `@SubscribeEvent` 的 `priority()` 排序与 `receiveCanceled()`、`@Cancelable` 取消短路）；`@SidedProxy` 字段注入（专用服务端取 `serverSide`）、
+  `FMLCommonHandler.instance().getSide()`、`Side`/`SideOnly` 注解。
+  未模拟：泛型事件过滤（父类监听器会收到子类事件，与 Forge 一致）、`IConfigurable`/配置 GUI、依赖排序、`IEventBus`/mod 专用总线。
+  仍缺的 Forge API：注册表（`GameRegistry`/`ForgeRegistries`）、网络（`SimpleNetworkWrapper`）、`cpw.mods.fml.*`、`FMLEventChannel` 等。
 - **1.12.2 的 MC 类名目前还没有连到 1.13.2+**（规则表 1.12.2 → 1.13.2 边界别名缺失），所以 1.12.2 模组里对 `net/minecraft/block/Block` 这类名字的引用目前保持原名（等别名表回填）。
 - **只含 legacy 时代别名的类**（如 1.6.4 `net/minecraft/util/Icon` → 规范名 `net/minecraft/util/IIcon`）在 Fabric 绑定里保持规范名不变，不猜 intermediary 名。
 - **规则表的断点**原样保留：如 1.12.2 `net/minecraft/block/Block` 在单一规则里还没有连到 1.13.2+ 的 `net/minecraft/world/level/block/Block`，

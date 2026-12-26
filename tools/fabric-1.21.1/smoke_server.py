@@ -39,8 +39,9 @@ EXPECT = [
     "[legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped",
     "probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248",
     "probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838",
-    "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)",
-    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus",
+    "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers, 1 proxy fields on SERVER)",
+    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus",
+    "forge event bus: 1 @Mod.EventBusSubscriber class(es) registered",
     "Done (",
 ]
 

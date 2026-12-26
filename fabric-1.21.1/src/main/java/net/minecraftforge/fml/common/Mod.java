@@ -37,4 +37,14 @@ public @interface Mod {
     @Retention(RetentionPolicy.RUNTIME)
     @Target(ElementType.CONSTRUCTOR)
     @interface InstanceFactory {}
+
+    /** Marks a class whose static {@code @SubscribeEvent} methods the host registers on the main event bus. */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.TYPE)
+    @interface EventBusSubscriber {
+        String modid() default "";
+
+        net.minecraftforge.fml.relauncher.Side[] value() default {
+                net.minecraftforge.fml.relauncher.Side.CLIENT, net.minecraftforge.fml.relauncher.Side.SERVER};
+    }
 }

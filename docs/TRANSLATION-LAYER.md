@@ -187,3 +187,14 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
    与今天行为一致）、1.7.10 → 1.8.9、Beta `official-named.tsv`、`neighbour.tsv`；生成脚本直接产出别名行，
    单一规则的数据文件统一为 `legacyconnector/rule/` 下 TSV。
 4. **可选 — 成员同构**：`(owner, name, desc)` 的别名 → 规范成员，仍走同一个 `HostBinding`。
+## Fabric 1.21.1 shim 更新（@SidedProxy / @Mod.EventBusSubscriber / 事件优先级）
+
+- `net/minecraftforge/fml/common/SidedProxy.java`、`fml/relauncher/{Side,SideOnly}.java`、`fml/common/FMLCommonHandler.java`、
+  `fml/common/eventhandler/EventPriority.java` 新增；`Mod.java` 加嵌套注解 `Mod.EventBusSubscriber`。
+- `EventBus` 重写：监听器可以是对象（实例方法）或 `Class`（静态方法）；按 `EventPriority.ordinal()` 升序（HIGHEST 先）调用；
+  事件被取消后只调用 `receiveCanceled() == true` 的处理器；单参数且 `param.isInstance(event)` 才算匹配。
+- `Fabric1211ForgeLifecycle.run`：先在 `MinecraftForge.EVENT_BUS` 注册所有 `@Mod.EventBusSubscriber` 类（在 `@Mod` 实例之前），
+  再对每个 `@Mod` 类注入 `@SidedProxy` 字段（`FMLCommonHandler.instance().getSide()` 为 SERVER 时用 `serverSide`），
+  然后 preInit → init → postInit。
+- 真实 Fabric 1.21.1 服务端实跑：`forge lifecycle: forgedemo ... (3 handlers, 1 proxy fields on SERVER)`、
+  `report -> ... proxy=server-proxy side=SERVER watcher=sub:hello-bus`、`forge event bus: 1 @Mod.EventBusSubscriber class(es) registered`。
