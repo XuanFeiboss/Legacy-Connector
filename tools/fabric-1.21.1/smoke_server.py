@@ -40,7 +40,7 @@ EXPECT = [
     "probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248",
     "probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838",
     "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)",
-    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg",
+    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus",
     "Done (",
 ]
 

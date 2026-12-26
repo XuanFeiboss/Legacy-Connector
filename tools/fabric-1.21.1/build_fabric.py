@@ -318,7 +318,8 @@ DEMOS = [
         "probe": "demo.old.OldContextProbe#contextClassName",
     },
     {
-        # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit) against the Fabric host's Forge shims
+        # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit) and the event bus
+        # (MinecraftForge.EVENT_BUS.register(this) + @SubscribeEvent) against the Fabric host's Forge shims
         "jar": "legacy-demo-forge-1.12.2.jar",
         "modid": "forgedemo",
         "name": "Legacy Forge Demo",
@@ -362,33 +363,70 @@ DEMOS = [
                 "package net.minecraftforge.fml.common.event;\n"
                 "public class FMLPostInitializationEvent extends FMLStateEvent {}\n"
             ),
+            "net/minecraftforge/fml/common/eventhandler/Event.java": (
+                "package net.minecraftforge.fml.common.eventhandler;\n"
+                "public class Event {}\n"
+            ),
+            "net/minecraftforge/fml/common/eventhandler/EventBus.java": (
+                "package net.minecraftforge.fml.common.eventhandler;\n"
+                "public class EventBus {\n"
+                "    public void register(Object target) {}\n"
+                "    public boolean post(Event event) { return false; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/eventhandler/SubscribeEvent.java": (
+                "package net.minecraftforge.fml.common.eventhandler;\n"
+                "import java.lang.annotation.*;\n"
+                "@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.METHOD)\n"
+                "public @interface SubscribeEvent {}\n"
+            ),
+            "net/minecraftforge/common/MinecraftForge.java": (
+                "package net.minecraftforge.common;\n"
+                "import net.minecraftforge.fml.common.eventhandler.EventBus;\n"
+                "public class MinecraftForge { public static final EventBus EVENT_BUS = new EventBus(); }\n"
+            ),
         },
         "sources": {
             "demo/forgedemo/LegacyForgeDemo.java": (
                 "package demo.forgedemo;\n"
+                "import net.minecraftforge.common.MinecraftForge;\n"
                 "import net.minecraftforge.fml.common.Mod;\n"
                 "import net.minecraftforge.fml.common.ModMetadata;\n"
                 "import net.minecraftforge.fml.common.event.FMLInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLPostInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;\n"
+                "import net.minecraftforge.fml.common.eventhandler.Event;\n"
+                "import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;\n"
                 "@Mod(modid = \"forgedemo\", name = \"Legacy Forge Demo\", version = \"1.2\", mcversion = \"1.12.2\")\n"
                 "public class LegacyForgeDemo {\n"
                 "    private static final StringBuilder LOG = new StringBuilder();\n"
                 "    private static String modId = \"?\";\n"
                 "    private static String configName = \"?\";\n"
+                "    private static String busMessage = \"(none)\";\n"
+                "    public static class PingEvent extends Event {\n"
+                "        private final String message;\n"
+                "        public PingEvent(String message) { this.message = message; }\n"
+                "        public String getMessage() { return message; }\n"
+                "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void preInit(FMLPreInitializationEvent event) {\n"
                 "        ModMetadata meta = event.getModMetadata();\n"
                 "        modId = meta.getModId();\n"
                 "        configName = event.getSuggestedConfigurationFile().getName();\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
+                "        MinecraftForge.EVENT_BUS.register(this);\n"
                 "    }\n"
                 "    @Mod.EventHandler\n"
-                "    public void init(FMLInitializationEvent event) { LOG.append(\">init\"); }\n"
+                "    public void init(FMLInitializationEvent event) {\n"
+                "        LOG.append(\">init\");\n"
+                "        MinecraftForge.EVENT_BUS.post(new PingEvent(\"hello-bus\"));\n"
+                "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void postInit(FMLPostInitializationEvent event) { LOG.append(\">postInit\"); }\n"
+                "    @SubscribeEvent\n"
+                "    public void onPing(PingEvent event) { busMessage = event.getMessage(); }\n"
                 "    public static String report() {\n"
-                "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName;\n"
+                "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName + \" bus=\" + busMessage;\n"
                 "    }\n"
                 "}\n"
             )
