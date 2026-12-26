@@ -198,3 +198,24 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
   然后 preInit → init → postInit。
 - 真实 Fabric 1.21.1 服务端实跑：`forge lifecycle: forgedemo ... (3 handlers, 1 proxy fields on SERVER)`、
   `report -> ... proxy=server-proxy side=SERVER watcher=sub:hello-bus`、`forge event bus: 1 @Mod.EventBusSubscriber class(es) registered`。
+
+## Fabric 1.21.1 成员名翻译（SRG func_/field_ → Mojang → intermediary）
+
+类名一段只改类引用与描述符里的类名；这一步补上**成员名**一段，让 1.12.2 Forge 模组的方法/字段调用在 Fabric 1.21.1 上真正解析到 intermediary 名。仍是两条腿、各一张表：
+
+| 表 | 资源位置 | 键 → 值 | 来源 |
+|---|---|---|---|
+| SRG → Mojang 成员名 | `legacyconnector/forward/1.12.2/srg-mojang.tsv`（提交，29,537 行） | `func_77973_b` → `getItem` | `tools/compat/srg_mojang.py`：MCPConfig 1.14.4 `joined.tsrg` + Mojang 1.14.4 `client.txt` 按 obf owner/name/desc 连接 |
+| Mojang → intermediary 成员名 | `legacyconnector/fabric/1.21.1-intermediary-members.tsv`（构建期生成，62,538 行） | `net/minecraft/world/item/ItemStack\|getItem\|()L...Item;` → `method_7909` | `tools/compat/mojang_intermediary.py`：Mojang 1.21.1 `client.txt` + Yarn 1.21.1 mergedv2 按 obf owner/name/desc 连接 |
+
+- `ClassFileRemapper` 增加 owner 感知的成员名改写：`Fieldref`/`Methodref`/`InterfaceMethodref` 的 `NameAndType`
+  被多个 owner 共享时**按引用复制**（不原地改共享项）；`InvokeDynamic` 与 `Signature` 仍不改。
+- `Fabric1211Members.remapMember(sourceVer, owner, name, desc)`：先 `owner/desc` 走 `layer.canonical` 规范到 1.21.1 Mojang，
+  再 `SRG 名 → Mojang 名`（冲突 id 用 `id@canonicalOwner` 行）、`Mojang owner|name|desc → intermediary 名`。
+- 自检新增 3 项：`getItem`（`func_77973_b` → `method_7909`）、`floor`（`func_76128_c` → `method_15357`）、
+  `count`（`field_77994_a` → `field_8031`）。
+- 真实 Fabric 1.21.1 服务端实跑：1.12.2 演示调用 `MathHelper.func_76128_c(2.9)`，重映射为
+  `net/minecraft/class_3532.method_15357` 后实际执行，probe 返回 `floor(2.9)=2`。
+
+**已知边界**：第一条腿给出的是 1.14.4 Mojang 名，所以 1.14.4 之后 Mojang 改名的成员（少数）仍按旧名解析、
+保持不翻译；1.14.4 → 1.21.1 成员改名链与那约 799 个 1.12.2 有、1.14.4 已删的类同属后续工作。
