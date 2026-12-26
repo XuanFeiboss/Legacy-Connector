@@ -33,10 +33,18 @@ public @interface Mod {
     @Target(ElementType.METHOD)
     @interface EventHandler {}
 
-    /** Marks a constructor Forge should use to build a mod instance (not used by the host yet). */
+    /** Marks a static no-arg method Forge calls to build the mod instance (instead of the constructor); the host supports it. */
     @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.CONSTRUCTOR)
+    @Target(ElementType.METHOD)
     @interface InstanceFactory {}
+
+    /**
+     * Marks a field Forge fills with the mod instance; when the field type is {@code String} the field
+     * receives the mod id instead (Forge 1.12.2 {@code @Mod.Instance} semantics).
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.FIELD)
+    @interface Instance {}
 
     /** Marks a class whose static {@code @SubscribeEvent} methods the host registers on the main event bus. */
     @Retention(RetentionPolicy.RUNTIME)

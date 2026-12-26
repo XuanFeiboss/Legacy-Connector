@@ -40,6 +40,11 @@ public final class GameRegistry {
         public synchronized Collection<String> getKeys() {
             return java.util.List.copyOf(values.keySet());
         }
+
+        @Override
+        public synchronized Collection<T> getValues() {
+            return java.util.List.copyOf(values.values());
+        }
     }
 
     /** The registry of {@code type}, creating it on first use. */

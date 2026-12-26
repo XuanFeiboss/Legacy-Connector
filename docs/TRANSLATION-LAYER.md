@@ -266,3 +266,44 @@ tools/fabric/smoke_server.py            --mc <mc>（默认 1.21.1；服务端目
 **边界（如实）**：1.21.11 宿主下，1.21.1 有而 1.21.11 没有的 552 个类、9,156 条成员（owner 已删或成员消失/改形）只能回退原名，需要后续的 stand-in/迁移层；
 1.14.4 → 1.21.1 成员改名链未做；客户端 / mixin 未做；Forge 真实注册（方块/物品/实体）未做；新宿主（1.21.2 … 26.3）只需加 `fabric/hosts/<mc>/fabric.mod.json` 并 `--mc` 即可出 jar，
 前提是该版本的 Yarn mergedv2 在 maven 上存在。
+
+## 1.12.2 修补：SRG → canonical 1.21.1 成员改名链 + Forge shim 补件（2026-12-26）
+
+**问题**：成员名第一段（`tools/compat/srg_mojang.py`）给的是 Mojang **1.14.4** 名，宿主成员表键在 canonical **1.21.1** 名上；
+1.14.4 之后被 Mojang 改名的成员（`Entity.isSneaking→isShiftKeyDown`、`Item.getMaxStackSize→getDefaultMaxStackSize`、
+`LivingEntity.canSee→hasLineOfSight`、`Blocks.GRASS→SHORT_GRASS` 等）按旧名查宿主表必 miss，调用点保持 SRG 名 → `NoSuchMethodError`。
+
+**做法**：新表 `loader/src/main/resources/legacyconnector/forward/1.12.2/srg-canonical.tsv`（35,290 行，`tools/compat/srg_canonical.py` 生成，
+打包在 jar 的 `legacyconnector/forward/1.12.2/srg-canonical.tsv`），`FabricHostMembers` 从「SRG → 1.14.4 名 → 宿主」改为「SRG → canonical 1.21.1 名 → 宿主」：
+
+```
+SRG id ──1.16.5 MCPConfig joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2 tiny──▶ interOwner|interName|interDesc ──┐
+       └─1.14.4 MCPConfig + intermediary-1.14.4-v2（补旧 id）────────────────────────────────────────────────────┴─▶
+           Mojang 1.21.1 client.txt + Yarn 1.21.1 mergedv2（按 obf owner/name/desc 对齐）──▶ canonical 1.21.1 name
+未解析的 id：沿用 srg-mojang.tsv 的 1.14.4 名（13,341 行）；冲突 id 写 id@canonicalOwner 消歧行（92 个）
+```
+
+- 仅 1.14.4 路线只能连 15,687 个 id（intermediary-1.14.4 与 1.21.1 的 intermediary 键重叠低）；加 1.16.5 中继后 21,640 个 id 拿到 canonical 1.21.1 名：
+  相对旧表 811 个真实改名（另 6,126 个是只在 1.16.5 链出现的 1.15/1.16 新 id）、名称级命中宿主成员表从 23,536 → 29,385。
+- 路径里两个坑：tiny v2 的描述符引用别的类，必须**两遍解析**（先收类行再改描述符）；Yarn mergedv2 是 `official intermediary named` 三命名空间
+  （`p[3]`=official、`p[4]`=intermediary、`p[5]`=named），与 intermediary 的 2 命名空间 tiny 列位不同。
+- SRG id 是全局键（按 obf 名 + 描述符分配），同一个 id 可同时指 `LevelSettings.hardcore` 与 `LevelSettings.allowCommands`；
+  这类 id 的 bare 行保留 1.14.4 旧名（`hardcore`），同一 owner 内多名的只留 bare 行。
+
+**Forge 1.12.2 shim 补件**（`fabric/src/main/java/net/minecraftforge/**` + `FabricForgeLifecycle`）：
+
+| 新增 / 改动 | 说明 |
+|---|---|
+| `fml/common/Loader` | `isModLoaded(String)`（Fabric 模组 / 本次服务的 legacy 模组 / `minecraft` / `forge`）、`instance()`、`isDedicatedServer()` |
+| `@Mod.Instance` 字段注入、`@Mod.InstanceFactory` | lifecycle 造实例优先调静态无参 `@Mod.InstanceFactory` 方法；`@Mod.Instance` 字段：`String` → modid，其它 → 模组实例 |
+| 生命周期事件补全 | `FMLLoadCompleteEvent`、`FMLServerAboutToStartEvent`、`FMLServerStartingEvent`、`FMLServerStartedEvent`、`FMLServerStoppingEvent`、`FMLConstructionEvent`；preInit→init→postInit 之后派发 loadComplete → serverAboutToStart → serverStarting → serverStarted；`FMLServerStoppingEvent` 处理器挂在 JVM shutdown hook |
+| `common/config/Configuration` | 1.12.2 `.cfg` 读写 shim：`load/save/getInt/getBoolean/getFloat/getDouble/getString/getStringList/get(...)→Property/getCategory` |
+| `MinecraftForge` / `IForgeRegistry` | `TERRAIN_GEN_BUS`、`ORE_GEN_BUS`；`registerAll(T...)`、`registerAll(Collection)`、`getValues()` |
+| `@Mod.EventBusSubscriber` 侧面过滤 | 按 `value()` 的 Side 列表过滤，空列表 = 双端 |
+
+**验证**：两个宿主 `build_fabric.py` 自检 `ok (14 translations + 2 fallbacks + 9 members)`（新增 6 条 1.14.4 后改名成员用例，如
+`Entity.func_70093_af ()Z -> method_5715`、`Item.func_77639_j ()I -> method_7882`、`Blocks.field_150349_c L...Block; -> field_10479`）；
+真实服务端 `smoke_server.py --mc 1.21.1` / `--mc 1.21.11` 各 16 项全过，1.12.2 成员演示模组实际调用改名方法
+`MathHelper.func_154354_b(5,4)`（SDK 名 `roundUp`，1.21.1 canonical `Mth.roundToward` → `method_28139`）返回 `roundUp(5,4)=8`；
+Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6 handlers、1 proxy、2 instance 字段）、写出并读回 `config/forgedemo.cfg`（`answer=42, enabled=true`）、
+`Loader.isModLoaded("forgedemo")=true / isModLoaded("absentmod")=false / isDedicatedServer()=true`。

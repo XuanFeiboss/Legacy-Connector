@@ -63,8 +63,8 @@ public final class FabricLegacyMods {
     public static synchronized List<Served> serveAll(Path gameDir, TranslationLayer layer) {
         SERVED.clear();
         FabricHostMembers members = FabricHostMembers.load(layer);
-        log("member translation: " + members.srgRows() + " SRG -> Mojang rows, "
-                + members.intermediaryRows() + " Mojang -> intermediary rows");
+        log("member translation: " + members.srgRows() + " SRG -> canonical rows, "
+                + members.intermediaryRows() + " canonical -> intermediary rows");
         Path modsDir = gameDir.resolve("mods");
         List<LegacyMod> mods = discover(modsDir);
         if (mods.isEmpty()) {

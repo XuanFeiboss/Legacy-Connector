@@ -90,7 +90,7 @@ RULE_TABLES = [
 
 # Member-level tables (read by FabricHostMembers, not ClassRuleSources).
 MEMBER_TABLES = [
-    "forward/1.12.2/srg-mojang.tsv",
+    "forward/1.12.2/srg-canonical.tsv",
 ]
 
 # Resources generated per host into generated-resources/legacyconnector/fabric/.
@@ -540,6 +540,7 @@ DEMOS = [
                 "package net.minecraft.util.math;\n"
                 "public class MathHelper {\n"
                 "    public static int func_76128_c(double value) { return (int) Math.floor(value); }\n"
+                "    public static int func_154354_b(int number, int interval) { return 0; }\n"
                 "}\n"
             )
         },
@@ -551,10 +552,14 @@ DEMOS = [
                 "    public static String floorOf() {\n"
                 "        return \"floor(2.9)=\" + MathHelper.func_76128_c(2.9);\n"
                 "    }\n"
+                "    // roundUp was renamed to roundToward after 1.14.4: only the SRG -> canonical 1.21.1 chain finds it\n"
+                "    public static String roundUpOf() {\n"
+                "        return \"roundUp(5,4)=\" + MathHelper.func_154354_b(5, 4);\n"
+                "    }\n"
                 "}\n"
             )
         },
-        "probe": "demo.member.MemberProbe#floorOf",
+        "probe": "demo.member.MemberProbe#floorOf\ndemo.member.MemberProbe#roundUpOf",
     },
     {
         # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit), @SidedProxy, @Mod.EventBusSubscriber,
@@ -575,6 +580,39 @@ DEMOS = [
                 "    String mcversion() default \"\";\n"
                 "    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.METHOD) @interface EventHandler {}\n"
                 "    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE) @interface EventBusSubscriber { String modid() default \"\"; }\n"
+                "    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.FIELD) @interface Instance {}\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/Loader.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "public class Loader {\n"
+                "    public static boolean isModLoaded(String modid) { return false; }\n"
+                "    public static boolean isDedicatedServer() { return false; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLLoadCompleteEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "public class FMLLoadCompleteEvent extends FMLStateEvent {}\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLServerStartingEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "public class FMLServerStartingEvent extends FMLStateEvent {}\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLServerStoppingEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "public class FMLServerStoppingEvent extends FMLStateEvent {}\n"
+            ),
+            "net/minecraftforge/common/config/Configuration.java": (
+                "package net.minecraftforge.common.config;\n"
+                "import java.io.File;\n"
+                "public class Configuration {\n"
+                "    public Configuration(File file) {}\n"
+                "    public void load() {}\n"
+                "    public void save() {}\n"
+                "    public int getInt(String category, String key, int defaultValue, int minValue, int maxValue, String comment) { return defaultValue; }\n"
+                "    public int getInt(String category, String key, int defaultValue, String comment) { return defaultValue; }\n"
+                "    public boolean getBoolean(String category, String key, boolean defaultValue, String comment) { return defaultValue; }\n"
+                "    public String getString(String category, String key, String defaultValue, String comment) { return defaultValue; }\n"
                 "}\n"
             ),
             "net/minecraftforge/fml/common/ModMetadata.java": (
@@ -727,13 +765,18 @@ DEMOS = [
             "demo/forgedemo/LegacyForgeDemo.java": (
                 "package demo.forgedemo;\n"
                 "import net.minecraftforge.common.MinecraftForge;\n"
+                "import net.minecraftforge.common.config.Configuration;\n"
                 "import net.minecraftforge.fml.common.FMLCommonHandler;\n"
+                "import net.minecraftforge.fml.common.Loader;\n"
                 "import net.minecraftforge.fml.common.Mod;\n"
                 "import net.minecraftforge.fml.common.ModMetadata;\n"
                 "import net.minecraftforge.fml.common.SidedProxy;\n"
+                "import net.minecraftforge.fml.common.event.FMLLoadCompleteEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLPostInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;\n"
+                "import net.minecraftforge.fml.common.event.FMLServerStartingEvent;\n"
+                "import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;\n"
                 "import net.minecraftforge.fml.common.eventhandler.Event;\n"
                 "import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;\n"
                 "import net.minecraftforge.fml.common.network.NetworkRegistry;\n"
@@ -753,6 +796,12 @@ DEMOS = [
                 "    private static String sideName = \"(none)\";\n"
                 "    private static String registryName = \"(none)\";\n"
                 "    private static int channelMessages = -1;\n"
+                "    private static String cfgSummary = \"?\";\n"
+                "    private static String loaderSummary = \"?\";\n"
+                "    @Mod.Instance\n"
+                "    public static LegacyForgeDemo instance;\n"
+                "    @Mod.Instance\n"
+                "    public static String instanceModId;\n"
                 "    public static class TestEntry implements IForgeRegistryEntry<TestEntry> {\n"
                 "        private String name;\n"
                 "        public String getRegistryName() { return name; }\n"
@@ -778,6 +827,13 @@ DEMOS = [
                 "        configName = event.getSuggestedConfigurationFile().getName();\n"
                 "        proxyName = proxy.sideName();\n"
                 "        sideName = FMLCommonHandler.instance().getSide().name();\n"
+                "        Configuration cfg = new Configuration(event.getSuggestedConfigurationFile());\n"
+                "        cfg.load();\n"
+                "        int answer = cfg.getInt(\"demo\", \"answer\", 42, 0, 100, \"answer value\");\n"
+                "        boolean enabled = cfg.getBoolean(\"demo\", \"enabled\", true, \"enabled flag\");\n"
+                "        cfg.save();\n"
+                "        cfgSummary = \"answer=\" + answer + \",enabled=\" + enabled;\n"
+                "        loaderSummary = Loader.isModLoaded(\"forgedemo\") + \"/\" + Loader.isModLoaded(\"absentmod\") + \"/\" + Loader.isDedicatedServer();\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
                 "        MinecraftForge.EVENT_BUS.register(this);\n"
                 "        registryName = GameRegistry.register(new TestEntry(), \"forgedemo\", \"test_entry\").getRegistryName();\n"
@@ -793,12 +849,21 @@ DEMOS = [
                 "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void postInit(FMLPostInitializationEvent event) { LOG.append(\">postInit\"); }\n"
+                "    @Mod.EventHandler\n"
+                "    public void loadComplete(FMLLoadCompleteEvent event) { LOG.append(\">loadComplete\"); }\n"
+                "    @Mod.EventHandler\n"
+                "    public void serverStarting(FMLServerStartingEvent event) { LOG.append(\">serverStarting\"); }\n"
+                "    @Mod.EventHandler\n"
+                "    public void serverStopping(FMLServerStoppingEvent event) { LOG.append(\">serverStopping\"); }\n"
                 "    @SubscribeEvent\n"
                 "    public void onPing(PingEvent event) { busMessage = event.getMessage(); }\n"
+                "    public String whoAmI() { return instance == this ? \"ok\" : \"bad\"; }\n"
                 "    public static String report() {\n"
                 "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName + \" bus=\" + busMessage\n"
                 "                + \" proxy=\" + proxyName + \" side=\" + sideName + \" watcher=\" + BusWatcher.seen\n"
-                "                + \" registry=\" + registryName + \" netMsgs=\" + channelMessages;\n"
+                "                + \" registry=\" + registryName + \" netMsgs=\" + channelMessages\n"
+                "                + \" inst=\" + (instance == null ? \"bad\" : instance.whoAmI()) + \"/\" + instanceModId\n"
+                "                + \" cfg=\" + cfgSummary + \" loading=\" + loaderSummary;\n"
                 "    }\n"
                 "}\n"
             )

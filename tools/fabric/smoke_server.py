@@ -49,8 +49,9 @@ EXPECT = [
     "probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838",
     "probe demo.item.ItemProbe#itemStackClassName -> net.minecraft.class_1799",
     "probe demo.member.MemberProbe#floorOf -> floor(2.9)=2",
-    "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers, 1 proxy fields on SERVER)",
-    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1",
+    "probe demo.member.MemberProbe#roundUpOf -> roundUp(5,4)=8",
+    "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit>loadComplete>serverStarting (6 handlers, 1 proxy fields, 2 instance fields on SERVER)",
+    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit>loadComplete>serverStarting config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1 inst=ok/forgedemo cfg=answer=42,enabled=true loading=true/false/true",
     "forge event bus: 1 @Mod.EventBusSubscriber class(es) registered",
     "Done (",
 ]
@@ -130,6 +131,8 @@ def main() -> int:
                 proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 proc.kill()
+            # re-read after the stop: JVM shutdown hooks (the Forge serverStopping stage) log during termination
+            text = log.read_text(encoding="utf-8", errors="replace")
     expected = list(EXPECT)
     expected.insert(1, f"host Fabric {mc} (intermediary)")
     missing = [line for line in expected if line not in text]

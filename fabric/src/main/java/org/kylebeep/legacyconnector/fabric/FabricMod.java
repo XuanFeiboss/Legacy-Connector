@@ -22,6 +22,8 @@ public final class FabricMod implements ModInitializer {
         FabricLegacyMods.log("game init: " + served.size() + " legacy mod(s) served by the translation layer");
         int started = FabricForgeLifecycle.run(FabricLoader.getInstance().getGameDir(), served);
         FabricLegacyMods.log("forge lifecycle: " + started + " mod(s) started");
+        // The server-stopping handlers collected at start run when the host JVM shuts down (server stop).
+        Runtime.getRuntime().addShutdownHook(new Thread(FabricForgeLifecycle::fireServerStopping, "legacyconnector-forge-stopping"));
         for (FabricLegacyMods.Served item : served) runProbes(item);
     }
 

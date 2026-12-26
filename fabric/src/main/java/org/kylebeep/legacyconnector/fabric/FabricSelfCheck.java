@@ -46,13 +46,24 @@ public final class FabricSelfCheck {
             failures.add(new String[] {"1.7.10 baj", "net/minecraft/client/renderer/ActiveRenderInfo", baj});
         }
 
-        // member-name leg: SRG id -> Mojang name -> intermediary name
+        // member-name leg: SRG id -> canonical 1.21.1 name -> intermediary name
         FabricHostMembers members = FabricHostMembers.load(layer);
-        System.out.println("member tables: " + members.srgRows() + " SRG -> Mojang, " + members.intermediaryRows() + " Mojang -> intermediary");
+        System.out.println("member tables: " + members.srgRows() + " SRG -> canonical, " + members.intermediaryRows() + " canonical -> intermediary");
         checkMember(members, failures, "1.12.2", "net/minecraft/item/ItemStack", "func_77973_b",
                 "()Lnet/minecraft/item/Item;", "method_7909"); // getItem()LItem;
         checkMember(members, failures, "1.12.2", "net/minecraft/util/math/MathHelper", "func_76128_c", "(D)I", "method_15357"); // floor
         checkMember(members, failures, "1.12.2", "net/minecraft/item/ItemStack", "field_77994_a", "I", "field_8031"); // count
+        // members Mojang renamed after 1.14.4: the old srg-mojang table gave the 1.14.4 name and the host lookup missed
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/Entity", "func_70093_af", "()Z", "method_5715"); // isSneaking -> isShiftKeyDown
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/EntityLivingBase", "func_70685_l",
+                "(Lnet/minecraft/entity/Entity;)Z", "method_6057"); // canSee -> hasLineOfSight
+        checkMember(members, failures, "1.12.2", "net/minecraft/item/Item", "func_77639_j", "()I", "method_7882"); // getMaxStackSize -> getDefaultMaxStackSize
+        checkMember(members, failures, "1.12.2", "net/minecraft/init/Blocks", "field_150349_c",
+                "Lnet/minecraft/block/Block;", "field_10479"); // GRASS -> SHORT_GRASS
+        checkMember(members, failures, "1.12.2", "net/minecraft/world/chunk/Chunk", "func_150813_a",
+                "(Lnet/minecraft/tileentity/TileEntity;)V", "method_12216"); // addBlockEntity -> addAndRegisterBlockEntity
+        checkMember(members, failures, "1.12.2", "net/minecraft/stats/StatList", "field_188097_g",
+                "Lnet/minecraft/util/ResourceLocation;", "field_15417"); // PLAY_ONE_MINUTE -> PLAY_TIME
 
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
@@ -60,7 +71,7 @@ public final class FabricSelfCheck {
             }
             System.exit(1);
         }
-        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 3 members)");
+        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 9 members)");
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {

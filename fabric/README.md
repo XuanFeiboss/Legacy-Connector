@@ -8,8 +8,8 @@ Minecraft **Fabric** 模组形态：把加载期翻译层（单一类规则）�
 
 | 宿主 MC | 产物 | 模组版本 | 真实服务端冒烟 |
 |---|---|---|---|
-| 1.21.1 | `fabric/build/legacyconnector-fabric-1.21.1-0.1.0.jar` | `1.21.1-0.1.0` | 15 项全过 |
-| 1.21.11 | `fabric/build/legacyconnector-fabric-1.21.11-0.1.0.jar` | `1.21.11-0.1.0` | 15 项全过 |
+| 1.21.1 | `fabric/build/legacyconnector-fabric-1.21.1-0.1.0.jar` | `1.21.1-0.1.0` | 16 项全过 |
+| 1.21.11 | `fabric/build/legacyconnector-fabric-1.21.11-0.1.0.jar` | `1.21.11-0.1.0` | 16 项全过 |
 
 ```
 (源版本, 写出的类名) ──① 单一类规则 SingleClassRule──▶ 规范名（1.21.1 Mojang 名）──② Fabric 宿主绑定──▶ 宿主 intermediary 名
@@ -29,7 +29,23 @@ Minecraft **Fabric** 模组形态：把加载期翻译层（单一类规则）�
 | `legacyconnector/fabric/host-intermediary.tsv` | canonical 类名 → 宿主 intermediary 类名 | 8,262 行（全保留） | 7,710 行（丢 552 个 1.21.11 已不存在的类） |
 | `legacyconnector/fabric/host-intermediary-members.tsv` | canonical `owner\|name\|desc` → 宿主 intermediary 成员名 | 62,538 行（全保留） | 53,382 行（2,404 条 owner 类已删、6,752 条成员消失/改形） |
 | `legacyconnector/fabric/host.txt` | 宿主 MC 版本（日志/自检读它） | `1.21.1` | `1.21.11` |
-| `legacyconnector/forward/1.12.2/srg-mojang.tsv`（提交在 `loader/.../resources`） | SRG id → Mojang 1.14.4 成员名 | 29,537 行 | 同左 |
+| `legacyconnector/forward/1.12.2/srg-canonical.tsv`（提交在 `loader/.../resources`） | SRG id → **canonical 1.21.1** Mojang 成员名（含 `srg@canonicalOwner` 消歧行） | 35,290 行 | 同左（再经宿主成员表过滤） |
+
+`srg-canonical.tsv` 由 `tools/compat/srg_canonical.py` 生成（输入：MCPConfig 1.16.5 + intermediary-1.16.5-v2、MCPConfig 1.14.4 + intermediary-1.14.4-v2、Mojang 1.21.1 `client.txt`、Yarn 1.21.1 mergedv2、旧 `srg-mojang.tsv` 回退）：
+
+```
+SRG id ──1.16.5 joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2──▶ interOwner|interName|interDesc
+       └─1.14.4 路线（同样两步，补 1.14.4 才有的 id）─┘                    │
+                                                                   Mojang 1.21.1 client.txt + Yarn 1.21.1 mergedv2（按 obf 对齐）
+                                                                           ▼
+                                              canonical 1.21.1 owner|name|descriptor（取 name 列）
+```
+
+- 35,290 行里 21,640 个 SRG id 由双路线解析到 canonical 1.21.1 名（相对 1.14.4 路线多 6,126 个 id、811 个真实改名，
+  如 `func_70093_af isSneaking→isShiftKeyDown`、`func_77639_j getMaxStackSize→getDefaultMaxStackSize`、
+  `func_70685_l canSee→hasLineOfSight`、`field_150349_c GRASS→SHORT_GRASS`）；其余 13,341 行沿用 `srg-mojang.tsv` 的 1.14.4 名。
+- 一个 SRG id 是全局键（按 obf 名 + 描述符分配），可能同时指多个类的成员：这类 id 写出 `id@canonicalOwner` 消歧行（92 个冲突 id），
+  bare 行优先保留 1.14.4 旧名；同一 owner 内仍歧义的（如 `field_77170_d` = `LevelSettings.hardcore`/`allowCommands`）只留 bare 行。
 
 过滤规则（`tools/fabric/build_fabric.py`）：
 1. 先建 canonical 表（Mojang 1.21.1 `client.txt` + Yarn 1.21.1 mergedv2）：类 8,262、成员 62,538。
@@ -49,25 +65,30 @@ Minecraft **Fabric** 模组形态：把加载期翻译层（单一类规则）�
    - **重映射**：`ClassFileRemapper`（纯 Java、无 ASM）改写每个 `.class` 的常量池：
      - 类：`CONSTANT_Class` 名字、`CONSTANT_NameAndType` / `CONSTANT_MethodType` 描述符全部走 `layer.translate(mcversion, 类名)`；类自己的 `this_class` 不动；
      - 成员：`Fieldref` / `Methodref` / `InterfaceMethodref` 的 owner 先规范成 canonical，`FabricHostMembers.remapMember(mcversion, owner, name, desc)` 查
-       `SRG 名 → Mojang 1.14.4 名`（`func_*`/`field_*`，冲突 id 用 `id@canonicalOwner` 行）→ `canonical owner|Mojang 名|canonical desc` → 宿主 intermediary 成员名；
+       `SRG 名 → canonical 1.21.1 Mojang 名`（`func_*`/`field_*`，冲突 id 用 `id@canonicalOwner` 行）→ `canonical owner|canonical 名|canonical desc` → 宿主 intermediary 成员名；
        命中时**按引用复制**一个 `NameAndType`（不原地改共享项）。`InvokeDynamic` 与 `Signature` 不改。
      结果写到 `<gameDir>/.legacyconnector-fabric/remapped/<原jar名>-<mcversion>-remapped.jar`。
    - **挂上类加载器**：`FabricLauncher.addToClassPath(remappedJar)` + 反射调用 Knot 的 `addUrlFwd(URL)`，让游戏类加载器（Knot）能加载重映射后的类。
 3. Fabric `main` 入口 `FabricMod.onInitialize()`：
-   - `FabricForgeLifecycle.run(...)`：先在 `MinecraftForge.EVENT_BUS` 注册所有 `@Mod.EventBusSubscriber` 类；再扫服务过的 legacy jar，找带 `@Mod` 的类，
-     无参构造实例，注入 `@SidedProxy` 字段，按 Forge 顺序调用 `@Mod.EventHandler` 方法：`FMLPreInitializationEvent` → `FMLInitializationEvent` → `FMLPostInitializationEvent`；
+   - `FabricForgeLifecycle.run(...)`：先在 `MinecraftForge.EVENT_BUS` 注册 `@Mod.EventBusSubscriber` 类（按 `value` 侧面过滤）；再扫服务过的 legacy jar，找带 `@Mod` 的类，
+     造实例（有静态无参 `@Mod.InstanceFactory` 方法时调它，否则无参构造），注入 `@SidedProxy` 与 `@Mod.Instance` 字段（实例字段收模组实例，`String` 字段收 modid），
+     按 Forge 顺序调用 `@Mod.EventHandler` 方法：`FMLPreInitializationEvent` → `FMLInitializationEvent` → `FMLPostInitializationEvent` →
+     `FMLLoadCompleteEvent` → `FMLServerAboutToStartEvent` → `FMLServerStartingEvent` → `FMLServerStartedEvent`（服务器事件在 `main` 阶段紧接着派发，因为 Fabric 宿主没有单独的服务器启动入口）；
+     `FMLServerStoppingEvent` 处理器登记在 JVM shutdown hook 上（尽力而为：MC 服务端收到 SIGTERM 时有时会先 halt 掉 JVM）；
    - 若重映射 jar 里有 `META-INF/legacyconnector/probe.txt`（每行 `类名#无参静态方法`，自测用），反射调用并打印返回值。
 
 ### Forge 1.12.2 最小 shim（`fabric/src/main/java/net/minecraftforge/...`）
 
 | 类 | 内容 |
 |---|---|
-| `fml/common/Mod` | `@Mod(modid, name, version, mcversion, ...)` + 嵌套 `@Mod.EventHandler`、`@Mod.InstanceFactory`、`@Mod.EventBusSubscriber` |
+| `fml/common/Mod` | `@Mod(modid, name, version, mcversion, ...)` + 嵌套 `@Mod.EventHandler`、`@Mod.InstanceFactory`、`@Mod.Instance`、`@Mod.EventBusSubscriber` |
+| `fml/common/Loader` | `Loader.isModLoaded(String)`（Fabric 模组 / 本次服务的 legacy 模组 / `minecraft` / `forge` = true）、`instance()`、`isDedicatedServer()` |
 | `fml/common/ModMetadata` | `modId` / `name` / `version` / `description` 的 getter/setter |
 | `fml/common/SidedProxy`、`fml/relauncher/{Side,SideOnly}`、`FMLCommonHandler` | 侧面 / 代理 shim：服务端取 `serverSide`，`getSide()` 返回 `SERVER` |
-| `fml/common/event/FMLStateEvent`、`FMLPreInitializationEvent`、`FMLInitializationEvent`、`FMLPostInitializationEvent` | 生命周期事件；`getSuggestedConfigurationFile()` → `<gameDir>/config/<modid>.cfg` |
-| `common/MinecraftForge`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable,EventPriority}` | 事件总线：对象或 `Class` 监听器、`@SubscribeEvent(priority, receiveCanceled)` 按优先级调用、`@Cancelable` 取消短路、`Event.setResult` |
-| `fml/common/registry/{GameRegistry,IForgeRegistry,IForgeRegistryEntry}`、`registries/ForgeRegistries` | 注册表 shim：String 键的内存注册表（`findRegistry` / `register` / `ForgeRegistries.*`），不创建真实游戏对象 |
+| `fml/common/event/FMLStateEvent`、`FMLConstructionEvent`、`FMLPreInitializationEvent`、`FMLInitializationEvent`、`FMLPostInitializationEvent`、`FMLLoadCompleteEvent`、`FMLServerAboutToStartEvent`、`FMLServerStartingEvent`、`FMLServerStartedEvent`、`FMLServerStoppingEvent` | 生命周期事件；`getSuggestedConfigurationFile()` → `<gameDir>/config/<modid>.cfg`；服务器事件只提供事件对象（`registerServerCommand` 等需要 MC 命令类型的 API 未提供） |
+| `common/config/Configuration` | 1.12.2 `Configuration` shim：`category.key=value` 的 `.cfg` 读写（`load`/`save`/`getInt`/`getBoolean`/`getFloat`/`getDouble`/`getString`/`getStringList`/`get(String category,key,...)`→`Property`/`getCategory`） |
+| `common/MinecraftForge`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable,EventPriority}` | 事件总线：`EVENT_BUS` / `TERRAIN_GEN_BUS` / `ORE_GEN_BUS`；对象或 `Class` 监听器、`@SubscribeEvent(priority, receiveCanceled)` 按优先级调用、`@Cancelable` 取消短路、`Event.setResult` |
+| `fml/common/registry/{GameRegistry,IForgeRegistry,IForgeRegistryEntry}`、`registries/ForgeRegistries` | 注册表 shim：String 键的内存注册表（`findRegistry` / `register` / `registerAll` / `getValues` / `ForgeRegistries.*`），不创建真实游戏对象 |
 | `fml/common/network/NetworkRegistry`、`network/simpleimpl/{SimpleNetworkWrapper,IMessage,IMessageHandler,MessageContext}` | 网络 shim：`newSimpleChannel` + `registerMessage` + `sendToAll`/`sendToServer` 等，服务端线程内存分发 |
 
 ## 实跑验证（真实 Fabric 专用服务端）
@@ -80,8 +101,8 @@ Minecraft **Fabric** 模组形态：把加载期翻译层（单一类规则）�
 | `legacy-demo-block-1.20.1.jar` | 1.20.1 | `Block` 类引用 | 规范名不变 → intermediary | `net.minecraft.class_2248` |
 | `legacy-demo-context-1.15.2.jar` | 1.15.2 | `world/item/UseOnContext` | 改名 `world/item/context/UseOnContext` → intermediary | `net.minecraft.class_1838` |
 | `legacy-demo-item-1.12.2.jar` | 1.12.2 | `net/minecraft/item/ItemStack` | 1.12.2→1.14.4 扁平化 → intermediary | `net.minecraft.class_1799` |
-| `legacy-demo-member-1.12.2.jar` | 1.12.2 | 真实调用 `MathHelper.func_76128_c(2.9)` | `class_3532.method_15357`（SRG→Mojang→intermediary） | `floor(2.9)=2`（调用成功） |
-| `legacy-demo-forge-1.12.2.jar` | 1.12.2 | `@Mod` + 3 个 `@Mod.EventHandler`、`@SidedProxy`、`@Mod.EventBusSubscriber`、`EVENT_BUS`、`GameRegistry.register`、`SimpleNetworkWrapper` | 类名不动；走 Forge shim | `modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1` |
+| `legacy-demo-member-1.12.2.jar` | 1.12.2 | 真实调用 `MathHelper.func_76128_c(2.9)` 与 `MathHelper.func_154354_b(5,4)`（1.14.4 后改名为 `Mth.roundToward`） | `class_3532.method_15357`、`class_3532.method_28139`（SRG→canonical 1.21.1→intermediary） | `floor(2.9)=2`、`roundUp(5,4)=8`（调用成功） |
+| `legacy-demo-forge-1.12.2.jar` | 1.12.2 | `@Mod` + 6 个 `@Mod.EventHandler`（preInit/init/postInit/loadComplete/serverStarting/serverStopping）、`@SidedProxy`、`@Mod.Instance`（实例 + String 字段）、`@Mod.EventBusSubscriber`、`EVENT_BUS`、`GameRegistry.register`、`SimpleNetworkWrapper`、`Configuration`（`.cfg` 读写）、`Loader.isModLoaded/isDedicatedServer` | 类名不动；走 Forge shim | `modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit>loadComplete>serverStarting config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1 inst=ok/forgedemo cfg=answer=42,enabled=true loading=true/false/true` |
 
 2026-12-26 实测日志（1.21.11 宿主，节选）：
 
@@ -90,7 +111,7 @@ Loading 5 mods:
 	- legacyconnector-fabric 1.21.11-0.1.0
 [legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 5899 classes (2770 modern era, 3129 legacy era), 23166 aliases; host Fabric 1.21.11 (intermediary)
 [legacyconnector-fabric] check: 1.21.1 net/minecraft/world/level/block/Block -> net/minecraft/class_2248
-[legacyconnector-fabric] member translation: 29537 SRG -> Mojang rows, 53382 Mojang -> intermediary rows
+[legacyconnector-fabric] member translation: 35290 SRG -> canonical rows, 53382 canonical -> intermediary rows
 [legacyconnector-fabric] served legacydemoblock (legacy-demo-block-1.20.1.jar, mcversion 1.20.1): 1/1 classes remapped -> legacy-demo-block-1.20.1-1.20.1-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped -> legacy-demo-context-1.15.2-1.15.2-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] served forgedemo (legacy-demo-forge-1.12.2.jar, mcversion 1.12.2): 0/9 classes remapped -> legacy-demo-forge-1.12.2-1.12.2-remapped.jar [on Knot classpath]
@@ -98,16 +119,17 @@ Loading 5 mods:
 [legacyconnector-fabric] served legacydemomember (legacy-demo-member-1.12.2.jar, mcversion 1.12.2): 1/1 classes remapped -> legacy-demo-member-1.12.2-1.12.2-remapped.jar [on Knot classpath]
 [legacyconnector-fabric] game init: 5 legacy mod(s) served by the translation layer
 [legacyconnector-fabric] forge event bus: 1 @Mod.EventBusSubscriber class(es) registered
-[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers, 1 proxy fields on SERVER)
+[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit>loadComplete>serverStarting (6 handlers, 1 proxy fields, 2 instance fields on SERVER)
 [legacyconnector-fabric] probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248
 [legacyconnector-fabric] probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838
-[legacyconnector-fabric] probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1
+[legacyconnector-fabric] probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit>loadComplete>serverStarting config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1 inst=ok/forgedemo cfg=answer=42,enabled=true loading=true/false/true
 [legacyconnector-fabric] probe demo.item.ItemProbe#itemStackClassName -> net.minecraft.class_1799
 [legacyconnector-fabric] probe demo.member.MemberProbe#floorOf -> floor(2.9)=2
+[legacyconnector-fabric] probe demo.member.MemberProbe#roundUpOf -> roundUp(5,4)=8
 [Server thread/INFO]: Done (...)! For help, type "help"
 ```
 
-1.21.1 宿主日志同形（`legacyconnector-fabric 1.21.1-0.1.0`、`host Fabric 1.21.1 (intermediary)`、`62538 Mojang -> intermediary rows`）。
+1.21.1 宿主日志同形（`legacyconnector-fabric 1.21.1-0.1.0`、`host Fabric 1.21.1 (intermediary)`、`62538 canonical -> intermediary rows`）。
 
 ## 装法
 
@@ -143,24 +165,26 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricPreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：建翻译层、打宿主版本、调 `FabricLegacyMods.serveAll` |
 | `src/main/java/.../fabric/FabricTranslationLayer.java` | 用 `HostBinding.fabric` 构建 `TranslationLayer` 并单例持有（DCL） |
 | `src/main/java/.../fabric/FabricHostNames.java` | 读 `host.txt`（宿主版本）与 `host-intermediary.tsv`（canonical → 宿主 intermediary 类表） |
-| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → Mojang → 宿主 intermediary（读 `forward/1.12.2/srg-mojang.tsv` 与 `host-intermediary-members.tsv`） |
+| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`） |
+| `tools/compat/srg_canonical.py` | 生成 `srg-canonical.tsv`：SRG → 1.16.5/1.14.4 intermediary → canonical 1.21.1 Mojang 名（带 `@owner` 消歧与 1.14.4 回退） |
 | `src/main/java/.../fabric/FabricLegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射 jar（类 + 成员）、挂 Knot 类加载器 |
 | `src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符；owner 感知的成员名替换，按引用复制 NameAndType），无 ASM 依赖 |
 | `src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
-| `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber` → 找 `@Mod` 类 → 实例化 → 注入 `@SidedProxy` → 按 preInit/init/postInit 调 `@Mod.EventHandler` |
-| `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、注册表、网络），纯 JDK、与 MC 版本无关 |
-| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 3 条成员名），每个宿主 jar 各跑一遍 |
+| `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook |
+| `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、注册表、网络），纯 JDK、与 MC 版本无关 |
+| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 9 条成员名，其中 6 条是 1.14.4 后改名的成员），每个宿主 jar 各跑一遍 |
 | `tools/fabric/build_fabric.py` | 构建脚本：canonical 表 → 宿主过滤 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`） |
 
 ## 这一版的边界（实话）
 
-- **成员名只覆盖 `func_*` / `field_*`（SRG）**：MCP 名（`getItem`、`field_150901_e` 以外的 `deobf` 名）不翻；第一条腿给的是 Mojang 1.14.4 名，
-  1.14.4 之后 Mojang 改名的成员（少数）仍按旧名解析、保持不翻译；1.14.4 → 1.21.1 成员改名链未做。
+- **成员名只覆盖 `func_*` / `field_*`（SRG）**：MCP 反混淆名（`getItem`）不翻（生产环境的 1.12.2 Forge 字节码写的就是 SRG id）。
+  SRG → canonical 1.21.1 已走 1.16.5/1.14.4 双路线（共 21,640 个 id 拿到 1.21.1 名），仍有 13,341 个 id 只能用 1.14.4 名；
+  描述符改形（如 1.12.2 实例方法 `ItemStack.isSame` 在 1.21.1 变成静态 `isSameItem(ItemStack,ItemStack)`）的成员查不到宿主行，保持原名。
 - **宿主删掉的符号回退原名**：1.21.11 宿主下，1.21.1 有而 1.21.11 没有的 552 个类、9,156 条成员（2,404 条 owner 类已删 + 6,752 条成员消失/改形）查不到 → 保持原名，需要后续 stand-in / 迁移层。
 - **1.12.2 里被 1.13/1.14 删掉或改形的类**（约 799 个）没有 1.14.4 对应物，保持 1.12.2 原名不猜；需要 stand-in / migrate 层。
 - **只含 legacy 时代别名的类**（如 1.6.4 `net/minecraft/util/Icon` → 规范名 `net/minecraft/util/IIcon`）在 Fabric 绑定里保持规范名不变，不猜 intermediary 名。
-- **Forge API 是最小 shim**：生命周期 + 事件总线 + `@SidedProxy` + 内存级注册表/网络；不创建真实游戏方块/物品/实体，网络不跨端发字节；未做 `cpw.mods.fml.*`（1.7/1.8 旧包名）、`FMLEventChannel`、依赖排序、配置 GUI、`IEventBus`/mod 专用总线。
+- **Forge API 是最小 shim**：生命周期（含 loadComplete 与服务器事件）+ 事件总线 + `@SidedProxy` / `@Mod.Instance` / `Loader` / `Configuration` + 内存级注册表/网络；不创建真实游戏方块/物品/实体，网络不跨端发字节；未做 `RegistryEvent.Register` 派发、`cpw.mods.fml.*`（1.7/1.8 旧包名）、`FMLEventChannel`、依赖排序、配置 GUI、`IEventBus`/mod 专用总线、`FMLServerStartingEvent.registerServerCommand`（要 MC 命令类型）；`FMLServerStoppingEvent` 只在 JVM shutdown hook 里尽力派发。
 - **`Signature` 属性与 `InvokeDynamic` 不改写**；`ClassFileRemapper` 只动常量池里的类引用、描述符与成员引用名。
 - **只在专用服务端验证过**（Fabric 1.21.1 + Fabric 1.21.11，离线平坦世界）；客户端（含 mixin 环境）未实跑。
 - `Class.forName` 探针只用于自测（`probe.txt` 由演示 jar 自带），不是模组入口机制。

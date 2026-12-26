@@ -4,6 +4,7 @@ import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -15,30 +16,44 @@ import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.ModMetadata;
 import net.minecraftforge.fml.common.SidedProxy;
+import net.minecraftforge.fml.common.event.FMLLoadCompleteEvent;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPostInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLServerAboutToStartEvent;
+import net.minecraftforge.fml.common.event.FMLServerStartedEvent;
+import net.minecraftforge.fml.common.event.FMLServerStartingEvent;
+import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import net.minecraftforge.fml.relauncher.Side;
 
 /**
  * Minimal Forge 1.12.2 lifecycle on the Fabric host: after the legacy jars were remapped and put on the
  * Knot classpath, it
  * <ol>
- *   <li>registers the {@code @Mod.EventBusSubscriber} classes of the served jars on {@code MinecraftForge.EVENT_BUS};</li>
- *   <li>finds the {@code @Mod} classes, builds a mod instance, injects {@code @SidedProxy} fields
- *       (server side on a dedicated server) and calls the {@code @Mod.EventHandler} methods in Forge
- *       order (preInit, init, postInit) with the shim event objects.</li>
+ *   <li>registers the {@code @Mod.EventBusSubscriber} classes of the served jars on {@code MinecraftForge.EVENT_BUS}
+ *       (only those whose {@code value} side list includes the running side);</li>
+ *   <li>finds the {@code @Mod} classes, builds a mod instance (a static {@code @Mod.InstanceFactory} method
+ *       when present, else the no-arg constructor), injects {@code @SidedProxy} fields (the proxy class of
+ *       the running side) and {@code @Mod.Instance} fields (mod instance, or mod id on a String field);</li>
+ *   <li>calls the {@code @Mod.EventHandler} methods in Forge order: preInit, init, postInit (with the shim
+ *       event objects), then loadComplete and the server lifecycle handlers that follow them: serverAboutToStart,
+ *       serverStarting, serverStarted. The server events are dispatched right after loadComplete during game
+ *       init, because the Fabric host has no separate server-start entrypoint before the world loads.</li>
  * </ol>
  *
- * <p>Not yet: the Forge registry system, networking, capabilities, dependency sorting, the client-only startup
- * steps, the rest of {@code FMLCommonHandler}.</p>
+ * <p>Not yet: the Forge registry events, real networking (the {@code SimpleNetworkWrapper} shim records
+ * channels only), capabilities, dependency sorting, the client-only startup steps, the rest of
+ * {@code FMLCommonHandler}. {@link #fireServerStopping()} posts {@code FMLServerStoppingEvent} to the handlers
+ * collected at start, for a host that has a server-stopping hook.</p>
  */
 public final class FabricForgeLifecycle {
     private static final List<String> STARTED = new ArrayList<>();
+    private static final List<Method> STOPPING_HANDLERS = new ArrayList<>();
+    private static final List<Object> STOPPING_INSTANCES = new ArrayList<>();
 
     private FabricForgeLifecycle() {}
 
-    /** Mod ids whose {@code @Mod} class was constructed and taken through the three lifecycle stages. */
+    /** Mod ids whose {@code @Mod} class was constructed and taken through the lifecycle stages. */
     public static synchronized List<String> started() {
         return List.copyOf(STARTED);
     }
@@ -46,6 +61,8 @@ public final class FabricForgeLifecycle {
     /** Finds and starts every {@code @Mod} class of the served legacy jars. Returns the number of mods started. */
     public static synchronized int run(Path gameDir, List<FabricLegacyMods.Served> served) {
         STARTED.clear();
+        STOPPING_HANDLERS.clear();
+        STOPPING_INSTANCES.clear();
         ClassLoader loader = FabricForgeLifecycle.class.getClassLoader();
         List<Class<?>> types = new ArrayList<>();
         for (FabricLegacyMods.Served item : served) {
@@ -61,7 +78,9 @@ public final class FabricForgeLifecycle {
         // Forge registers @Mod.EventBusSubscriber classes before any mod lifecycle runs.
         int subscribers = 0;
         for (Class<?> type : types) {
-            if (type.isAnnotationPresent(Mod.EventBusSubscriber.class)) {
+            Mod.EventBusSubscriber subscriber = type.getAnnotation(Mod.EventBusSubscriber.class);
+            if (subscriber == null) continue;
+            if (servesSide(subscriber.value())) {
                 MinecraftForge.EVENT_BUS.register(type);
                 subscribers++;
             }
@@ -79,6 +98,16 @@ public final class FabricForgeLifecycle {
         return started;
     }
 
+    /** True when the subscriber runs on this side ({@code value} empty means both sides, Forge 1.12.2 semantics). */
+    private static boolean servesSide(Side[] sides) {
+        if (sides == null || sides.length == 0) return true;
+        Side side = FMLCommonHandler.instance().getSide();
+        for (Side candidate : sides) {
+            if (candidate == side) return true;
+        }
+        return false;
+    }
+
     private static boolean start(Path gameDir, Class<?> type, Mod mod) {
         String modId = mod.modid();
         try {
@@ -88,24 +117,36 @@ public final class FabricForgeLifecycle {
             meta.setVersion(mod.version());
             meta.setDescription("legacy Forge mod served by legacyconnector-fabric");
 
-            Constructor<?> constructor = type.getDeclaredConstructor();
-            constructor.setAccessible(true);
-            Object instance = constructor.newInstance();
+            Object instance = createInstance(type);
             int proxies = injectProxies(type, instance);
+            int instances = injectInstances(type, instance, modId);
 
             List<Method> handlers = new ArrayList<>();
             for (Method method : type.getDeclaredMethods()) {
                 if (method.isAnnotationPresent(Mod.EventHandler.class)) handlers.add(method);
             }
             File config = gameDir.resolve("config").resolve(modId + ".cfg").toFile();
-            invokeStage(handlers, instance, new FMLPreInitializationEvent(meta, config));
-            invokeStage(handlers, instance, new FMLInitializationEvent(meta));
-            invokeStage(handlers, instance, new FMLPostInitializationEvent(meta));
+            List<String> stages = new ArrayList<>();
+            dispatch(handlers, instance, new FMLPreInitializationEvent(meta, config), "preInit", stages);
+            dispatch(handlers, instance, new FMLInitializationEvent(meta), "init", stages);
+            dispatch(handlers, instance, new FMLPostInitializationEvent(meta), "postInit", stages);
+            dispatch(handlers, instance, new FMLLoadCompleteEvent(meta), "loadComplete", stages);
+            dispatch(handlers, instance, new FMLServerAboutToStartEvent(meta), "serverAboutToStart", stages);
+            dispatch(handlers, instance, new FMLServerStartingEvent(meta), "serverStarting", stages);
+            dispatch(handlers, instance, new FMLServerStartedEvent(meta), "serverStarted", stages);
+            for (Method method : handlers) {
+                Class<?>[] parameters = method.getParameterTypes();
+                if (parameters.length == 1 && parameters[0].isAssignableFrom(FMLServerStoppingEvent.class)) {
+                    STOPPING_HANDLERS.add(method);
+                    STOPPING_INSTANCES.add(instance);
+                }
+            }
 
             STARTED.add(modId);
             FabricLegacyMods.log("forge lifecycle: " + modId + " (" + type.getName() + ", version " + mod.version()
-                    + ", mcversion " + mod.mcversion() + "): preInit>init>postInit (" + handlers.size() + " handlers, "
-                    + proxies + " proxy fields on " + FMLCommonHandler.instance().getSide() + ")");
+                    + ", mcversion " + mod.mcversion() + "): " + String.join(">", stages) + " (" + handlers.size()
+                    + " handlers, " + proxies + " proxy fields, " + instances + " instance fields on "
+                    + FMLCommonHandler.instance().getSide() + ")");
             return true;
         } catch (Throwable t) {
             Throwable cause = t;
@@ -115,6 +156,19 @@ public final class FabricForgeLifecycle {
             FabricLegacyMods.log("forge lifecycle FAILED for " + modId + ": " + cause);
             return false;
         }
+    }
+
+    /** Builds the mod instance: the static {@code @Mod.InstanceFactory} method when there is one, else the no-arg constructor. */
+    private static Object createInstance(Class<?> type) throws Exception {
+        for (Method method : type.getDeclaredMethods()) {
+            if (!method.isAnnotationPresent(Mod.InstanceFactory.class)) continue;
+            if (!Modifier.isStatic(method.getModifiers()) || method.getParameterCount() != 0) continue;
+            method.setAccessible(true);
+            return method.invoke(null);
+        }
+        Constructor<?> constructor = type.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        return constructor.newInstance();
     }
 
     /** Injects {@code @SidedProxy} fields of the mod instance with the proxy class of the running side. */
@@ -131,21 +185,71 @@ public final class FabricForgeLifecycle {
                 Constructor<?> constructor = proxyType.getDeclaredConstructor();
                 constructor.setAccessible(true);
                 field.setAccessible(true);
-                field.set(instance, constructor.newInstance());
+                // A static proxy field is shared by the class; an instance field takes the value on the instance.
+                field.set(Modifier.isStatic(field.getModifiers()) ? null : instance, constructor.newInstance());
                 injected++;
             }
         }
         return injected;
     }
 
-    private static void invokeStage(List<Method> handlers, Object instance, Object event) throws Exception {
+    /**
+     * Injects {@code @Mod.Instance} fields: a field whose type is assignable from {@code String} receives the
+     * mod id, any other field receives the mod instance (Forge 1.12.2 semantics).
+     */
+    private static int injectInstances(Class<?> type, Object instance, String modId) throws Exception {
+        int injected = 0;
+        for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (!field.isAnnotationPresent(Mod.Instance.class)) continue;
+                field.setAccessible(true);
+                Object target = Modifier.isStatic(field.getModifiers()) ? null : instance;
+                Object value;
+                if (field.getType() == String.class) {
+                    value = modId;
+                } else if (field.getType().isInstance(instance)) {
+                    value = instance;
+                } else {
+                    continue;
+                }
+                field.set(target, value);
+                injected++;
+            }
+        }
+        return injected;
+    }
+
+    /** Calls every handler that takes the event; records the stage name when at least one handler ran. */
+    private static void dispatch(List<Method> handlers, Object instance, Object event, String stage, List<String> stages)
+            throws Exception {
+        boolean ran = false;
         for (Method method : handlers) {
             Class<?>[] parameters = method.getParameterTypes();
             if (parameters.length == 1 && parameters[0].isInstance(event)) {
                 method.setAccessible(true);
                 method.invoke(instance, event);
+                ran = true;
             }
         }
+        if (ran) stages.add(stage);
+    }
+
+    /** Posts the server-stopping event to the handlers collected at start (called when the host stops a server). */
+    public static synchronized int fireServerStopping() {
+        FMLServerStoppingEvent event = new FMLServerStoppingEvent(new ModMetadata());
+        int called = 0;
+        for (int i = 0; i < STOPPING_HANDLERS.size(); i++) {
+            try {
+                Method method = STOPPING_HANDLERS.get(i);
+                method.setAccessible(true);
+                method.invoke(STOPPING_INSTANCES.get(i), event);
+                called++;
+            } catch (Throwable t) {
+                FabricLegacyMods.log("forge serverStopping handler failed: " + t);
+            }
+        }
+        if (called > 0) FabricLegacyMods.log("forge lifecycle: serverStopping (" + called + " handlers)");
+        return called;
     }
 
     private static List<String> classNames(Path jar) {
