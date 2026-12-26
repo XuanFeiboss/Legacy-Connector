@@ -31,6 +31,9 @@ public final class Fabric1211SelfCheck {
         check(layer, failures, "1.13.2", "net/minecraft/world/level/block/Block", "net/minecraft/class_2248");
         check(layer, failures, "1.20.1", "com/mojang/blaze3d/vertex/BufferBuilder", "net/minecraft/class_287"); // unnamed class, still a 1.21.1 class
         check(layer, failures, "1.12.2", "com/example/MyMod", "com/example/MyMod"); // mod's own class untouched
+        check(layer, failures, "1.12.2", "net/minecraft/block/Block", "net/minecraft/class_2248"); // 1.12.2 flattening -> Mojang -> intermediary
+        check(layer, failures, "1.12.2", "net/minecraft/item/ItemStack", "net/minecraft/class_1799"); // the Flattening's package move + ItemStack stable
+        check(layer, failures, "1.12.2", "net/minecraft/entity/player/EntityPlayer", "net/minecraft/class_1657"); // EntityPlayer -> Player
 
         // legacy-only class: Fabric has no shim slot in this slice, so it stays at its canonical name
         String icon = layer.translate("1.6.4", "net/minecraft/util/Icon");
@@ -41,11 +44,6 @@ public final class Fabric1211SelfCheck {
         if (!"net/minecraft/client/renderer/ActiveRenderInfo".equals(baj)) {
             failures.add(new String[] {"1.7.10 baj", "net/minecraft/client/renderer/ActiveRenderInfo", baj});
         }
-        // a rule gap stays at the canonical name rather than guessing an intermediary class
-        String legacyBlock = layer.translate("1.12.2", "net/minecraft/block/Block");
-        if (!"net/minecraft/block/Block".equals(legacyBlock)) {
-            failures.add(new String[] {"1.12.2 net/minecraft/block/Block", "net/minecraft/block/Block", legacyBlock});
-        }
 
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
@@ -53,7 +51,7 @@ public final class Fabric1211SelfCheck {
             }
             System.exit(1);
         }
-        System.out.println("fabric 1.21.1 self-check: ok (11 translations + 3 fallbacks)");
+        System.out.println("fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks)");
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {

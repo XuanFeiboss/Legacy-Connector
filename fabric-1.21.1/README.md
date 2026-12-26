@@ -122,10 +122,9 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric-1.21.1/smoke_server.py   # 真实
   未模拟：泛型事件过滤（父类监听器会收到子类事件，与 Forge 一致）、`IConfigurable`/配置 GUI、依赖排序、`IEventBus`/mod 专用总线。
   仍缺的 Forge API：`cpw.mods.fml.*`（1.7/1.8 时代的旧 FML 包名）、`FMLEventChannel`（1.12.2 的另一种网络通道）、依赖排序、`IConfigurable`/配置 GUI。
 - **注册表 / 网络 shim 是“名字 + 内存分发”级**：`GameRegistry`/`ForgeRegistries` 只记录 `name -> value`，不创建真实游戏方块/物品（真实注册需要 MC 类 stand-in + 类/成员翻译齐备后再接）；  `SimpleNetworkWrapper` 只在服务端线程内存分发（`sendToServer` 跑 SERVER 侧处理器、`sendToAll` 跑 CLIENT 侧处理器），没有真正跨端字节流。
-- **1.12.2 的 MC 类名目前还没有连到 1.13.2+**（规则表 1.12.2 → 1.13.2 边界别名缺失），所以 1.12.2 模组里对 `net/minecraft/block/Block` 这类名字的引用目前保持原名（等别名表回填）。
+- **1.12.2 的 MC 类名已经连上**：`forward/1.12.2/mc-classes.tsv`（1.12.2 MCP → 1.14.4 Mojang，2374 类，由 `tools/compat/join_1122.py` 生成）把 1.12.2 的 `net/minecraft/block/Block` 扁平化到 `net/minecraft/world/level/block/Block`、`EntityPlayer` → `Player`、`World` → `Level` 等，再经 intermediary 表到 `class_*`。
 - **只含 legacy 时代别名的类**（如 1.6.4 `net/minecraft/util/Icon` → 规范名 `net/minecraft/util/IIcon`）在 Fabric 绑定里保持规范名不变，不猜 intermediary 名。
-- **规则表的断点**原样保留：如 1.12.2 `net/minecraft/block/Block` 在单一规则里还没有连到 1.13.2+ 的 `net/minecraft/world/level/block/Block`，
-  Fabric 绑定输出仍是 `net/minecraft/block/Block`（等别名表回填）。
+- **1.12.2 里被 1.13/1.14 删掉或改形的类**（约 799 个）没有 1.14.4 对应物，保持 1.12.2 原名不猜；这些类的真实行为需要 stand-in/migrate 层再接。
 - **泛型 `Signature` 属性不改写**；`ClassFileRemapper` 只动常量池里的类引用与描述符。
 - **只在真实 Fabric 1.21.1 专用服务端验证过**（无客户端环境）；客户端（含 mixin 环境）未实跑。
 - `Class.forName` 探针只用于自测（`probe.txt` 由演示 jar 自带），不是模组入口机制。

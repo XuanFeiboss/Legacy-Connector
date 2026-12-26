@@ -34,11 +34,13 @@ LAUNCHER_URL = f"https://meta.fabricmc.net/v2/versions/loader/{MC_VERSION}/{LOAD
 JAVA_HOME = os.environ.get("JAVA_HOME")
 TRUSTSTORE = "/etc/ssl/certs/java/cacerts"
 EXPECT = [
-    "[legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 4883 classes",
+    "[legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 5899 classes",
     "[legacyconnector-fabric] served legacydemoblock (legacy-demo-block-1.20.1.jar, mcversion 1.20.1): 1/1 classes remapped",
     "[legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped",
+    "[legacyconnector-fabric] served legacydemoitem (legacy-demo-item-1.12.2.jar, mcversion 1.12.2): 1/1 classes remapped",
     "probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248",
     "probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838",
+    "probe demo.item.ItemProbe#itemStackClassName -> net.minecraft.class_1799",
     "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers, 1 proxy fields on SERVER)",
     "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1",
     "forge event bus: 1 @Mod.EventBusSubscriber class(es) registered",
@@ -61,7 +63,7 @@ def main() -> int:
     repo = Path(__file__).resolve().parents[2]
     mod_jar = repo / "fabric-1.21.1" / "build" / "legacyconnector-fabric-1.21.1-0.1.0.jar"
     demo_dir = repo / "fabric-1.21.1" / "build" / "demo-mods"
-    demos = ["legacy-demo-block-1.20.1.jar", "legacy-demo-context-1.15.2.jar", "legacy-demo-forge-1.12.2.jar"]
+    demos = ["legacy-demo-block-1.20.1.jar", "legacy-demo-context-1.15.2.jar", "legacy-demo-item-1.12.2.jar", "legacy-demo-forge-1.12.2.jar"]
     if not mod_jar.exists() or any(not (demo_dir / d).exists() for d in demos):
         subprocess.run([sys.executable, str(repo / "tools" / "fabric-1.21.1" / "build_fabric.py")], check=True)
 

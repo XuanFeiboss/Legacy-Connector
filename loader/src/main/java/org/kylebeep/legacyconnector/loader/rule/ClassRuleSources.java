@@ -103,6 +103,7 @@ public final class ClassRuleSources {
 
         // modern neighbour class renames: old, new[, provenance]; old is in the directory version, new in the next
         String[][] modernRenames = {
+                {"1.12.2", "1.12.2", "1.14.4"},
                 {"1.13.2", "1.13.2", "1.14.4"},
                 {"1.14.4", "1.14.4", "1.15.2"},
                 {"1.15.2", "1.15.2", "1.16.5"},

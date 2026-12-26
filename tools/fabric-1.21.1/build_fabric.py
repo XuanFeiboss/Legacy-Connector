@@ -61,6 +61,7 @@ RULE_TABLES = [
     "forward/1.9.4/class-renames.tsv",
     "forward/1.10.2/class-renames.tsv",
     "forward/1.11.2/class-renames.tsv",
+    "forward/1.12.2/mc-classes.tsv",
     "forward/1.13.2/mc-classes.tsv",
     "forward/1.14.4/mc-classes.tsv",
     "forward/1.15.2/mc-classes.tsv",
@@ -316,6 +317,30 @@ DEMOS = [
             )
         },
         "probe": "demo.old.OldContextProbe#contextClassName",
+    },
+    {
+        # 1.12.2 -> 1.14.4 flattening + MCP->Mojang (ItemStack keeps its name, moves package) -> intermediary class_1799
+        "jar": "legacy-demo-item-1.12.2.jar",
+        "modid": "legacydemoitem",
+        "name": "Legacy Demo Item (1.12.2)",
+        "mcversion": "1.12.2",
+        "stubs": {
+            "net/minecraft/item/ItemStack.java": (
+                "package net.minecraft.item;\npublic class ItemStack {}\n"
+            )
+        },
+        "sources": {
+            "demo/item/ItemProbe.java": (
+                "package demo.item;\n"
+                "import net.minecraft.item.ItemStack;\n"
+                "public class ItemProbe {\n"
+                "    public static String itemStackClassName() {\n"
+                "        return ItemStack.class.getName();\n"
+                "    }\n"
+                "}\n"
+            )
+        },
+        "probe": "demo.item.ItemProbe#itemStackClassName",
     },
     {
         # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit), @SidedProxy, @Mod.EventBusSubscriber,
