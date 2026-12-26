@@ -137,6 +137,7 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务的 legacy 模组、跑 Forge 生命周期、跑 `META-INF/legacyconnector/probe.txt` 自测行 |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211ForgeLifecycle.java` | 找服务过的 legacy jar 里的 `@Mod` 类：无参构造实例，按 Forge 顺序调 `@Mod.EventHandler`（preInit / init / postInit） |
 | `fabric-1.21.1/src/main/java/net/minecraftforge/fml/common/Mod.java`、`ModMetadata.java`、`event/FML*.java` | Forge 1.12.2 最小 shim：`@Mod`（含 `@EventHandler`）、`ModMetadata`、三个生命周期事件 |
+| `fabric-1.21.1/src/main/java/net/minecraftforge/common/MinecraftForge.java`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable}.java` | 最小主事件总线 shim：`EVENT_BUS.register/unregister/post` + `@SubscribeEvent`；`Event` 取消/结果、`@Cancelable` |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
 | `tools/fabric-1.21.1/build_fabric.py` | 下载 → 生成 Mojang→intermediary 表 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 1.21.1 服务端冒烟测试（官方服务端安装器 + 离线平坦世界） |
@@ -166,7 +167,8 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
     `served legacydemocontext ... 1/1 classes remapped [on Knot classpath]`，探针
     `demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838`；
   - 服务端 `Done (1.308s)!`；重映射后常量池 `#7 = Class #22 // net/minecraft/class_2248`、`ldc #7`。
-  - 1.12.2 Forge 风格演示（`@Mod(modid="forgedemo", mcversion="1.12.2")` + 3 个 `@Mod.EventHandler`）→ `forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)`，探针 `demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg`。
+  - 1.12.2 Forge 风格演示（`@Mod(modid="forgedemo", mcversion="1.12.2")` + 3 个 `@Mod.EventHandler`）→ `forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)`，探针 `demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus`
+    （preInit 里 `MinecraftForge.EVENT_BUS.register(this)`，init 里 `post(new PingEvent("hello-bus"))`，`@SubscribeEvent` 收到 → 最小主事件总线 shim 通过）。
   注意：成员名（SRG/MCP）未接；Forge API 只有最小生命周期 shim（无事件总线 / 注册表 / 网络 / sided proxy）；1.12.2 → 1.13.2 类名别名边界仍缺，所以完整 1.12.2 Forge 模组还不能在 Fabric 上跑。
 - **没做**：`tools/dev/gate.sh` 仍跑不了（4 GiB 云主机在 NeoForm `decompile` 整机重启，见 ROADMAP Phase 0），
   所以整模块 `compileJava` 与 `LegacyModLocator` 那一行没有过 Gradle 编译；但那一行只是调用本包 `load()`，

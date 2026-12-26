@@ -36,6 +36,10 @@ Minecraft **1.21.1** 的 **Fabric** 模组形态：把加载期翻译层（单�
 | `event.FMLStateEvent` | 基类，`getModMetadata()` |
 | `event.FMLPreInitializationEvent` | `getSuggestedConfigurationFile()`（`<gameDir>/config/<modid>.cfg`） |
 | `event.FMLInitializationEvent` / `event.FMLPostInitializationEvent` | 生命周期事件 |
+| `net.minecraftforge.common.MinecraftForge` | 静态 `EVENT_BUS` |
+| `fml.common.eventhandler.EventBus` | `register(listener)` / `unregister` / `post(event)`：调用已注册监听器上参数类型匹配事件的 `@SubscribeEvent` 方法，返回事件是否被取消 |
+| `fml.common.eventhandler.Event` | `isCanceled` / `setCanceled` / `getResult` / `setResult`；`isCancelable()` 看类上有没有 `@Cancelable`，不可取消事件 `setCanceled(true)` 抛 `UnsupportedOperationException`（同 Forge） |
+| `fml.common.eventhandler.SubscribeEvent`、`Cancelable` | 事件处理方法注解、可取消事件类注解 |
 
 ## 实跑验证（真实 Fabric 1.21.1 服务端）
 
@@ -46,7 +50,7 @@ Minecraft **1.21.1** 的 **Fabric** 模组形态：把加载期翻译层（单�
 |---|---|---|---|---|
 | `legacy-demo-block-1.20.1.jar` | 1.20.1 | `net/minecraft/world/level/block/Block` | 规范名不变 → intermediary | `net.minecraft.class_2248` |
 | `legacy-demo-context-1.15.2.jar` | 1.15.2 | `net/minecraft/world/item/UseOnContext` | 改名 `world/item/context/UseOnContext` → intermediary | `net.minecraft.class_1838` |
-| `legacy-demo-forge-1.12.2.jar` | 1.12.2 | `@Mod` + 3 个 `@Mod.EventHandler`（preInit/init/postInit） | 类名不动（无规则行）；`@Mod` 走 Forge 生命周期 | `modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg` |
+| `legacy-demo-forge-1.12.2.jar` | 1.12.2 | `@Mod` + 3 个 `@Mod.EventHandler`；preInit 里 `MinecraftForge.EVENT_BUS.register(this)`，init 里 `post(new PingEvent("hello-bus"))`，`@SubscribeEvent` 收到 | 类名不动（无规则行）；`@Mod` 走 Forge 生命周期；事件总线走 shim | `modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus` |
 
 2026-12-26 实测日志（节选）：
 
@@ -64,7 +68,7 @@ Loading 5 mods:
 [legacyconnector-fabric] probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248
 [legacyconnector-fabric] probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838
 [legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)
-[legacyconnector-fabric] probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg
+[legacyconnector-fabric] probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus
 [Server thread/INFO]: Done (1.308s)! For help, type "help"
 ```
 
@@ -101,6 +105,7 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric-1.21.1/smoke_server.py   # 真实
 | `.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
 | `.../fabric/Fabric1211ForgeLifecycle.java` | 找 `@Mod` 类 → 实例化 → 按 preInit/init/postInit 调 `@Mod.EventHandler` |
 | `net/minecraftforge/fml/common/{Mod,ModMetadata}.java`、`event/FML*.java` | Forge 1.12.2 最小 shim（注解、元数据、三个生命周期事件） |
+| `net/minecraftforge/common/MinecraftForge.java`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable}.java` | Forge 1.12.2 最小事件总线 shim |
 | `.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
 | `tools/fabric-1.21.1/build_fabric.py` | 构建脚本（含演示 legacy mod jar 生成） |
 | `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 服务端冒烟测试 |
@@ -108,7 +113,10 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric-1.21.1/smoke_server.py   # 真实
 ## 这一版的边界（实话）
 
 - **只翻译类名**：方法/字段名（SRG / MCP 成员名）还没接。
-- **Forge API 只有最小生命周期 shim**：`@Mod`、`@Mod.EventHandler`、`ModMetadata`、三个生命周期事件类；事件总线（`MinecraftForge.EVENT_BUS`/`FMLCommonHandler`）、`@SidedProxy`、`@SubscribeEvent`、注册表（`GameRegistry`/`ForgeRegistries`）、网络（`SimpleNetworkWrapper`）、`cpw.mods.fml.*` 等都还没有 Fabric 端 shim。
+- **Forge API 只有最小生命周期 + 最小主事件总线 shim**：`@Mod`、`@Mod.EventHandler`、`ModMetadata`、三个生命周期事件类，
+  `MinecraftForge.EVENT_BUS`（`register`/`unregister`/`post` + `@SubscribeEvent`），`Event` 的取消/结果字段与 `@Cancelable`。
+  未模拟：监听器优先级、`receiveCanceled`、取消短路、泛型事件过滤、`@Mod.EventBusSubscriber` 自动注册、`FMLCommonHandler`。
+  仍缺的 Forge API：`@SidedProxy`、注册表（`GameRegistry`/`ForgeRegistries`）、网络（`SimpleNetworkWrapper`）、`cpw.mods.fml.*` 等。
 - **1.12.2 的 MC 类名目前还没有连到 1.13.2+**（规则表 1.12.2 → 1.13.2 边界别名缺失），所以 1.12.2 模组里对 `net/minecraft/block/Block` 这类名字的引用目前保持原名（等别名表回填）。
 - **只含 legacy 时代别名的类**（如 1.6.4 `net/minecraft/util/Icon` → 规范名 `net/minecraft/util/IIcon`）在 Fabric 绑定里保持规范名不变，不猜 intermediary 名。
 - **规则表的断点**原样保留：如 1.12.2 `net/minecraft/block/Block` 在单一规则里还没有连到 1.13.2+ 的 `net/minecraft/world/level/block/Block`，
