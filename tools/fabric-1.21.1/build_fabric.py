@@ -411,6 +411,54 @@ DEMOS = [
                 "import net.minecraftforge.fml.common.eventhandler.EventBus;\n"
                 "public class MinecraftForge { public static final EventBus EVENT_BUS = new EventBus(); }\n"
             ),
+            "net/minecraftforge/fml/common/registry/IForgeRegistryEntry.java": (
+                "package net.minecraftforge.fml.common.registry;\n"
+                "public interface IForgeRegistryEntry<T> { String getRegistryName(); T setRegistryName(String name); }\n"
+            ),
+            "net/minecraftforge/fml/common/registry/IForgeRegistry.java": (
+                "package net.minecraftforge.fml.common.registry;\n"
+                "import java.util.Collection;\n"
+                "public interface IForgeRegistry<T> { void register(T value); T getValue(String name); Collection<String> getKeys(); }\n"
+            ),
+            "net/minecraftforge/fml/common/registry/GameRegistry.java": (
+                "package net.minecraftforge.fml.common.registry;\n"
+                "public class GameRegistry {\n"
+                "    public static <K> IForgeRegistry<K> findRegistry(Class<K> type) { return null; }\n"
+                "    public static <K> K register(K value) { return value; }\n"
+                "    public static <K> K register(K value, String name) { return value; }\n"
+                "    public static <K> K register(K value, String modid, String path) { return value; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/network/NetworkRegistry.java": (
+                "package net.minecraftforge.fml.common.network;\n"
+                "import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;\n"
+                "public class NetworkRegistry {\n"
+                "    public static final NetworkRegistry INSTANCE = new NetworkRegistry();\n"
+                "    public SimpleNetworkWrapper newSimpleChannel(String name) { return null; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/network/simpleimpl/IMessage.java": (
+                "package net.minecraftforge.fml.common.network.simpleimpl;\n"
+                "public interface IMessage {}\n"
+            ),
+            "net/minecraftforge/fml/common/network/simpleimpl/IMessageHandler.java": (
+                "package net.minecraftforge.fml.common.network.simpleimpl;\n"
+                "public interface IMessageHandler<REQ extends IMessage, REPLY extends IMessage> { REPLY onMessage(REQ message, MessageContext context); }\n"
+            ),
+            "net/minecraftforge/fml/common/network/simpleimpl/MessageContext.java": (
+                "package net.minecraftforge.fml.common.network.simpleimpl;\n"
+                "public class MessageContext {}\n"
+            ),
+            "net/minecraftforge/fml/common/network/simpleimpl/SimpleNetworkWrapper.java": (
+                "package net.minecraftforge.fml.common.network.simpleimpl;\n"
+                "import net.minecraftforge.fml.relauncher.Side;\n"
+                "public class SimpleNetworkWrapper {\n"
+                "    public <REQ extends IMessage, REPLY extends IMessage> SimpleNetworkWrapper registerMessage(\n"
+                "            Class<? extends IMessageHandler<REQ, REPLY>> handlerClass, Class<REQ> messageClass, int discriminator, Side side) { return this; }\n"
+                "    public void sendToAll(IMessage message) {}\n"
+                "    public void sendToServer(IMessage message) {}\n"
+                "}\n"
+            ),
         },
         "sources": {
             "demo/forgedemo/IProxy.java": (
@@ -449,6 +497,13 @@ DEMOS = [
                 "import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;\n"
                 "import net.minecraftforge.fml.common.eventhandler.Event;\n"
                 "import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;\n"
+                "import net.minecraftforge.fml.common.network.NetworkRegistry;\n"
+                "import net.minecraftforge.fml.common.network.simpleimpl.IMessage;\n"
+                "import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;\n"
+                "import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;\n"
+                "import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;\n"
+                "import net.minecraftforge.fml.common.registry.GameRegistry;\n"
+                "import net.minecraftforge.fml.common.registry.IForgeRegistryEntry;\n"
                 "@Mod(modid = \"forgedemo\", name = \"Legacy Forge Demo\", version = \"1.2\", mcversion = \"1.12.2\")\n"
                 "public class LegacyForgeDemo {\n"
                 "    private static final StringBuilder LOG = new StringBuilder();\n"
@@ -457,6 +512,19 @@ DEMOS = [
                 "    private static String busMessage = \"(none)\";\n"
                 "    private static String proxyName = \"(none)\";\n"
                 "    private static String sideName = \"(none)\";\n"
+                "    private static String registryName = \"(none)\";\n"
+                "    private static int channelMessages = -1;\n"
+                "    public static class TestEntry implements IForgeRegistryEntry<TestEntry> {\n"
+                "        private String name;\n"
+                "        public String getRegistryName() { return name; }\n"
+                "        public TestEntry setRegistryName(String name) { this.name = name; return this; }\n"
+                "    }\n"
+                "    public static class PingMsg implements IMessage {\n"
+                "        public static int handled = 0;\n"
+                "    }\n"
+                "    public static class PingHandler implements IMessageHandler<PingMsg, PingMsg> {\n"
+                "        public PingMsg onMessage(PingMsg message, MessageContext context) { PingMsg.handled++; return null; }\n"
+                "    }\n"
                 "    @SidedProxy(clientSide = \"demo.forgedemo.ClientProxy\", serverSide = \"demo.forgedemo.ServerProxy\")\n"
                 "    public static IProxy proxy;\n"
                 "    public static class PingEvent extends Event {\n"
@@ -473,6 +541,11 @@ DEMOS = [
                 "        sideName = FMLCommonHandler.instance().getSide().name();\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
                 "        MinecraftForge.EVENT_BUS.register(this);\n"
+                "        registryName = GameRegistry.register(new TestEntry(), \"forgedemo\", \"test_entry\").getRegistryName();\n"
+                "        SimpleNetworkWrapper network = NetworkRegistry.INSTANCE.newSimpleChannel(\"forgedemo\");\n"
+                "        network.registerMessage(PingHandler.class, PingMsg.class, 0, net.minecraftforge.fml.relauncher.Side.SERVER);\n"
+                "        network.sendToServer(new PingMsg());\n"
+                "        channelMessages = PingMsg.handled;\n"
                 "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void init(FMLInitializationEvent event) {\n"
@@ -485,7 +558,8 @@ DEMOS = [
                 "    public void onPing(PingEvent event) { busMessage = event.getMessage(); }\n"
                 "    public static String report() {\n"
                 "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName + \" bus=\" + busMessage\n"
-                "                + \" proxy=\" + proxyName + \" side=\" + sideName + \" watcher=\" + BusWatcher.seen;\n"
+                "                + \" proxy=\" + proxyName + \" side=\" + sideName + \" watcher=\" + BusWatcher.seen\n"
+                "                + \" registry=\" + registryName + \" netMsgs=\" + channelMessages;\n"
                 "    }\n"
                 "}\n"
             )
