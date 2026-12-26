@@ -1,0 +1,63 @@
+package org.kylebeep.legacyconnector.fabric;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.kylebeep.legacyconnector.loader.rule.TranslationLayer;
+
+/**
+ * Headless self-check of the Fabric 1.21.1 mod: loads the layer from the classpath exactly as the
+ * preLaunch entrypoint does and checks known canonical -> intermediary translations.
+ *
+ * <p>Run from the built jar: {@code java -cp legacyconnector-fabric-1.21.1-<ver>.jar
+ * org.kylebeep.legacyconnector.fabric.Fabric1211SelfCheck} (exits 1 on mismatch).</p>
+ */
+public final class Fabric1211SelfCheck {
+    private Fabric1211SelfCheck() {}
+
+    public static void main(String[] args) {
+        TranslationLayer layer = Fabric1211TranslationLayer.load();
+        System.out.println("fabric 1.21.1 host binding: canonical -> intermediary, loaded via "
+                + Fabric1211Names.RESOURCE);
+
+        List<String[]> failures = new ArrayList<>();
+        check(layer, failures, "1.21.1", "net/minecraft/world/level/block/Block", "net/minecraft/class_2248"); // 1.21.1 identity -> intermediary
+        check(layer, failures, "1.21.1", "net/minecraft/world/item/ItemStack", "net/minecraft/class_1799");
+        check(layer, failures, "1.21.1", "net/minecraft/client/resources/language/LanguageInfo", "net/minecraft/class_1077");
+        check(layer, failures, "1.21.1", "net/minecraft/server/MinecraftServer", "net/minecraft/server/MinecraftServer"); // unobfuscated in 1.21.1
+        check(layer, failures, "1.20.1", "net/minecraft/world/level/block/Block", "net/minecraft/class_2248"); // modern identity
+        check(layer, failures, "1.19.2", "net/minecraft/world/item/ItemStack", "net/minecraft/class_1799");
+        check(layer, failures, "1.16.5", "net/minecraft/world/level/block/Block", "net/minecraft/class_2248");
+        check(layer, failures, "1.15.2", "net/minecraft/client/resources/language/Language", "net/minecraft/class_1077"); // modern rename -> intermediary
+        check(layer, failures, "1.13.2", "net/minecraft/world/level/block/Block", "net/minecraft/class_2248");
+        check(layer, failures, "1.20.1", "com/mojang/blaze3d/vertex/BufferBuilder", "net/minecraft/class_287"); // unnamed class, still a 1.21.1 class
+        check(layer, failures, "1.12.2", "com/example/MyMod", "com/example/MyMod"); // mod's own class untouched
+
+        // legacy-only class: Fabric has no shim slot in this slice, so it stays at its canonical name
+        String icon = layer.translate("1.6.4", "net/minecraft/util/Icon");
+        if (!"net/minecraft/util/IIcon".equals(icon)) {
+            failures.add(new String[] {"1.6.4 net/minecraft/util/Icon", "net/minecraft/util/IIcon", icon});
+        }
+        String baj = layer.translate("1.7.10", "baj");
+        if (!"net/minecraft/client/renderer/ActiveRenderInfo".equals(baj)) {
+            failures.add(new String[] {"1.7.10 baj", "net/minecraft/client/renderer/ActiveRenderInfo", baj});
+        }
+        // a rule gap stays at the canonical name rather than guessing an intermediary class
+        String legacyBlock = layer.translate("1.12.2", "net/minecraft/block/Block");
+        if (!"net/minecraft/block/Block".equals(legacyBlock)) {
+            failures.add(new String[] {"1.12.2 net/minecraft/block/Block", "net/minecraft/block/Block", legacyBlock});
+        }
+
+        if (!failures.isEmpty()) {
+            for (String[] failure : failures) {
+                System.out.println("FAIL " + failure[0] + " -> " + failure[2] + " (expected " + failure[1] + ")");
+            }
+            System.exit(1);
+        }
+        System.out.println("fabric 1.21.1 self-check: ok (11 translations + 3 fallbacks)");
+    }
+
+    private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {
+        String actual = layer.translate(version, name);
+        if (!expected.equals(actual)) failures.add(new String[] {version + " " + name, expected, actual});
+    }
+}

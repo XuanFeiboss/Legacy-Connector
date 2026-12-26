@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "legacyconnector-fabric",
+  "version": "1.21.1-0.1.0",
+  "name": "Legacy Connector (Fabric 1.21.1)",
+  "description": "Load-time translation layer for running mods written for other Minecraft versions on Fabric 1.21.1: one single class rule (source version + name -> canonical 1.21.1 name -> Fabric intermediary name), built once at preLaunch.",
+  "authors": [
+    "XuanFeiboss",
+    "KyleBeep"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "preLaunch": [
+      "org.kylebeep.legacyconnector.fabric.Fabric1211PreLaunch"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.11",
+    "minecraft": "~1.21.1",
+    "java": ">=21"
+  }
+}

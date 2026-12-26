@@ -74,6 +74,26 @@ public interface HostBinding {
         };
     }
 
+    /**
+     * The Fabric 1.21.1 binding. In order:
+     * <ol>
+     *   <li>a canonical class the given table knows -> its intermediary name (the name space Fabric runs
+     *       production mods in; e.g. {@code net/minecraft/world/level/block/Block} ->
+     *       {@code net/minecraft/class_2248}); the table is the 1.21.1 Mojang -> intermediary class table
+     *       generated from Mojang's client mappings and Yarn's merged mappings when the Fabric jar is built;</li>
+     *   <li>anything else (a mod's own classes, libraries, a class 1.21.1 no longer has) -> the canonical
+     *       name itself.</li>
+     * </ol>
+     *
+     * <p>Fabric has no legacy shim slots in this slice: a legacy-era-only class (one the NeoForge binding
+     * would send to {@code legacyconnector/<family>/...}) stays at its canonical name here until the Fabric
+     * runtime is ported.</p>
+     */
+    static HostBinding fabric1211(Map<String, String> intermediaryByCanonical) {
+        Map<String, String> byCanonical = Map.copyOf(intermediaryByCanonical);
+        return (sourceVersion, writtenName, canonical, identity) -> byCanonical.getOrDefault(canonical, canonical);
+    }
+
     /** The LegacyVersion of a version id ({@code 1.7.10}, {@code b1.7.3}) or of a Minecraft version string, else null. */
     private static LegacyVersion legacyVersion(String version) {
         for (LegacyVersion candidate : LegacyVersion.values()) {

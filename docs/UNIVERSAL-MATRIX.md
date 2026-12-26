@@ -33,7 +33,9 @@
 ```
 
 - ① `SingleClassRule`：宿主无关；`canonicalOf(s, name)`，没有规则行的类 = 恒等别名。
-- ② `HostBinding`：每个宿主一个实现；今天只有 `neoForge1211` 一个。
+- ② `HostBinding`：每个宿主一个实现；今天有 `neoForge1211`（规范名原样 / legacy shim 槽 / redirect）和
+  `fabric1211`（规范名查 1.21.1 Mojang→intermediary 表；独立 Fabric 模组 `fabric-1.21.1/`，preLaunch 加载，
+  只做类名两段，未含 Fabric 运行时翻译管线与 shim）。
 - 细则（数据模型、4 条宿主规则、归一表、验证）：`docs/TRANSLATION-LAYER.md`。
 
 ### 3.2 原双 hub 去哪了

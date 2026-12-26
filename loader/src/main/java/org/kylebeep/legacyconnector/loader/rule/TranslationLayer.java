@@ -54,11 +54,7 @@ public final class TranslationLayer {
 
     /** Builds the layer from normalized rule sources (the host binding is the NeoForge 1.21.1 one). */
     public static TranslationLayer build(ClassRuleSources.Sources sources) {
-        SingleClassRule.Builder builder = SingleClassRule.builder();
-        for (ClassRuleSources.Rename rename : sources.renames()) {
-            builder.rename(rename.fromVersion(), rename.fromName(), rename.toVersion(), rename.toName());
-        }
-        SingleClassRule rule = builder.build();
+        SingleClassRule rule = rule(sources);
 
         // Redirect rows are keyed by (version, old name). An old name the rule knows is redirected by its
         // canonical class (so every alias of that class follows); an old name no row mentions is redirected
@@ -76,6 +72,22 @@ public final class TranslationLayer {
             }
         }
         return new TranslationLayer(rule, HostBinding.neoForge1211(new HostBinding.Redirects(byAliasKey, byCanonical)));
+    }
+
+    /**
+     * Builds the layer from normalized rule sources for another host (Fabric 1.21.1, a later host version):
+     * the same single rule, the caller's binding as the second leg.
+     */
+    public static TranslationLayer build(ClassRuleSources.Sources sources, HostBinding host) {
+        return new TranslationLayer(rule(sources), host);
+    }
+
+    private static SingleClassRule rule(ClassRuleSources.Sources sources) {
+        SingleClassRule.Builder builder = SingleClassRule.builder();
+        for (ClassRuleSources.Rename rename : sources.renames()) {
+            builder.rename(rename.fromVersion(), rename.fromName(), rename.toVersion(), rename.toName());
+        }
+        return builder.build();
     }
 
     /** The single class rule this layer resolves against. */

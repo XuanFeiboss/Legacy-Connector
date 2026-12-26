@@ -14,9 +14,11 @@
 
 - **① 别名 → 规范名**：`SingleClassRule`。每个类只有一个身份（规范名），各版本里的写法都是它的别名；没有规则行
   的类就是恒等别名（规范名 = 原名）。
-- **② 规范名 → 加载器名字**：`HostBinding`。每个宿主一个实现；今天只有 NeoForge 1.21.1 一个。
-- **加载时机**：`LegacyModLocator.findCandidates(...)` 开头调用 `TranslationLayer.load()`（游戏加载、模组发现
-  之前，一次构造，之后只读）。所有翻译 pass 以后查同一个实例，不再各读各的版本表。
+- **② 规范名 → 加载器名字**：`HostBinding`。每个宿主一个实现；今天有 NeoForge 1.21.1（`neoForge1211`）和
+  Fabric 1.21.1（`fabric1211`，独立模组 `fabric-1.21.1/`，preLaunch 入口）两个。
+- **加载时机**：NeoForge 端在 `LegacyModLocator.findCandidates(...)` 开头调用 `TranslationLayer.load()`（游戏加载、
+  模组发现之前）；Fabric 端在 `Fabric1211PreLaunch.onPreLaunch()` 里调 `Fabric1211TranslationLayer.load()`。
+  两者都是一次构造、之后只读，所有翻译 pass 以后查同一个实例，不再各读各的版本表。
 
 ## 2. 为什么改掉双 hub
 
@@ -99,12 +101,30 @@
 | `RuleVersions.java` | 38 个版本的先后序（`LegacyVersion` 的 23 个 id + 源版本别名 `1.9`，共 24 个 legacy 项；14 个 modern 宿主 1.21.1 → 26.3）；`MODERN_ERA = 1.13.2` |
 | `SingleClassRule.java` | **单一规则**：别名索引 + Identity（并查集 + 同时代同名归并）；`canonicalOf` / `identityOf` / `aliasAt` |
 | `ClassRuleSources.java` | 读 `legacy/<v>/notch.txt`、`flat-names.tsv`、`class-renames.tsv`、`mc-classes.tsv` 归一成 `Rename` 与 `Redirect` |
-| `HostBinding.java` | 第二段：规范名 → 加载器名字；`neoForge1211(Redirects)` 实现 |
-| `TranslationLayer.java` | 加载期入口：`load()`（DCL，线程安全）/ `loaded()` / `translate(版本, 类名)` / `canonical(版本, 类名)` |
+| `HostBinding.java` | 第二段：规范名 → 加载器名字；`neoForge1211(Redirects)` 与 `fabric1211(Map)`（规范名查 1.21.1 Mojang→intermediary 表）两个实现 |
+| `TranslationLayer.java` | 加载期入口：`load()`（DCL，线程安全）/ `loaded()` / `translate(版本, 类名)` / `canonical(版本, 类名)`；`build(Sources, HostBinding)` 给其他宿主（Fabric）用 |
 | `RuleSelfCheck.java` | 自检 main：打印身份/别名统计，跑 11 条翻译用例 + canonical 腿，失败退出码 1 |
 
 对既有代码只动一行：`LegacyModLocator.findCandidates(...)` 开头加 `TranslationLayer.load();`。
 **没有**改动 `LegacyRemapper` 等翻译 pass（Slice 2 才接）。
+
+Fabric 1.21.1 模组（`fabric-1.21.1/` + `tools/fabric-1.21.1/build_fabric.py`）：
+
+```
+Fabric Loader → preLaunch 入口 Fabric1211PreLaunch.onPreLaunch()
+             → Fabric1211TranslationLayer.load()
+                  ClassRuleSources.loadAll() → SingleClassRule（与 NeoForge 同一份）
+                  HostBinding.fabric1211(Fabric1211Names.load())   ← jar 内 1.21.1-intermediary.tsv（构建时生成）
+```
+
+| 文件 | 职责 |
+|---|---|
+| `fabric-1.21.1/src/main/resources/fabric.mod.json` | id `legacyconnector-fabric`，`entrypoints.preLaunch`，`minecraft ~1.21.1`，`java >=21` |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211PreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：加载翻译层并打印统计 |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211TranslationLayer.java` | 用 Fabric 绑定构建 `TranslationLayer`，单例（DCL） |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Names.java` | 读 `legacyconnector/fabric/1.21.1-intermediary.tsv`（8,262 个类） |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
+| `tools/fabric-1.21.1/build_fabric.py` | 下载 → 生成 Mojang→intermediary 表 → 编译 → 打 jar → 自检 |
 
 ## 6. 验证（做了什么、没做什么）
 
@@ -116,6 +136,13 @@
         loader/src/main/java/org/kylebeep/legacyconnector/loader/rule/*.java
   java -cp out:loader/src/main/resources org.kylebeep.legacyconnector.loader.rule.RuleSelfCheck
   ```
+- **做了（Fabric 1.21.1）**：`python3 tools/fabric-1.21.1/build_fabric.py` 通过：8,262 个类的
+  `1.21.1 Mojang → intermediary` 表（Mojang client mappings 与 Yarn 1.21.1+build.3 mergedv2 按 official 名连接，无冲突）；
+  对 fabric-loader 0.20.1 API 编译通过；产出 976 KiB 的 `legacyconnector-fabric-1.21.1-0.1.0.jar`；jar 内
+  `Fabric1211SelfCheck: ok (11 translations + 3 fallbacks)`（如 1.21.1/1.20.1/1.13.2 `Block` → `net/minecraft/class_2248`，
+  1.15.2 `Language` → `class_1077`，1.20.1 `BufferBuilder` → `class_287`；1.6.4 `Icon` → 规范名 `net/minecraft/util/IIcon` 回退；
+  1.12.2 `net/minecraft/block/Block` 规则断点保持原名）；把 fabric-loader jar 放进 classpath 时 `Fabric1211PreLaunch`
+  是 `PreLaunchEntrypoint` 实例，`onPreLaunch()` 正常执行并打印 4883 类 / 20758 别名统计。
 - **没做**：`tools/dev/gate.sh` 仍跑不了（4 GiB 云主机在 NeoForm `decompile` 整机重启，见 ROADMAP Phase 0），
   所以整模块 `compileJava` 与 `LegacyModLocator` 那一行没有过 Gradle 编译；但那一行只是调用本包 `load()`，
   本包只用 `LegacyVersion` + JDK，已独立编译验证。
@@ -127,7 +154,9 @@
    依赖：先有 ≥8 GB 的机器跑通 gate。
 2. **Slice 3 — 宿主绑定**：`HostBinding` 的 1.21.2 → 26.3 实现（每个宿主一个，名字空间 + 该宿主的 redirect 表）；
    老宿主反向 binding（1.7.10 宿主跑 1.12.2 模组）= 同一个接口反向实现，单独立项。
-3. **Slice 4 — 别名表回填**：1.12.2 → 1.13.2 边界表（现在缺失：1.12.2 名字自成 legacy 身份 → 落 v1_12_2 shim 槽，
+3. **Fabric 侧后续**：把翻译管线接到 Fabric（mixin 改写 / 引用重写 / 注册表桥）并补 Fabric 端 legacy shim 槽；
+   届时 Fabric 绑定的 legacy 分支不再回退规范名。
+4. **Slice 4 — 别名表回填**：1.12.2 → 1.13.2 边界表（现在缺失：1.12.2 名字自成 legacy 身份 → 落 v1_12_2 shim 槽，
    与今天行为一致）、1.7.10 → 1.8.9、Beta `official-named.tsv`、`neighbour.tsv`；生成脚本直接产出别名行，
    单一规则的数据文件统一为 `legacyconnector/rule/` 下 TSV。
 4. **可选 — 成员同构**：`(owner, name, desc)` 的别名 → 规范成员，仍走同一个 `HostBinding`。
