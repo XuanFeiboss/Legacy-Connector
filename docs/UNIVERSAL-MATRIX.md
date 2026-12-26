@@ -38,8 +38,8 @@
   Fabric 是**多宿主**的同一份源码：`fabric/hosts/<mc>/fabric.mod.json` + `build_fabric.py --mc <mc>` 出
   `legacyconnector-fabric-1.21.1-0.1.0.jar` 与 `legacyconnector-fabric-1.21.11-0.1.0.jar`；宿主表由 1.21.1 canonical 表按
   宿主版 Yarn 的 intermediary 宇宙过滤（1.21.11：类 7,710/8,262、成员 53,382/62,538 存活）。管线已接通：发现旧版 Forge 模组 →
-  常量池重写（类名 + 成员名：SRG → canonical 1.21.1 → 宿主 intermediary，1.12.2 成员经 1.16.5/1.14.4 双路线拿到 1.21.1 名）→ 挂 Knot 类路径；Forge 1.12.2 shim 含 `@Mod` 生命周期（preInit>init>postInit>loadComplete>serverStarting）、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、
-  注册表 / 网络（内存级）。真实 Fabric **1.21.1** 与 **1.21.11** 专用服务端冒烟均 16 项全过。
+  常量池重写（类名 + 成员名：SRG → canonical 1.21.1 → 宿主 intermediary，1.12.2 成员经 1.16.5/1.14.4 双路线拿到 1.21.1 名；1.12.2 类表 2,443 行含 69 个验证过 1.14.4 类宇宙的内部类推导）→ 挂 Knot 类路径；Forge 1.12.2 shim 含 `@Mod` 生命周期（preInit>init>postInit>loadComplete>serverStarting）、事件总线（`EventBus implements IEventBus`）、`@SidedProxy`、`@Mod.Instance`、`Loader`（含模组列表）、`Configuration`、
+  注册表（`net.minecraftforge.registries.IForgeRegistry` 真实包名 + 旧包名别名）/ 网络（内存级）、`FMLLog`（log4j2，编译期依赖）、`Constants.NBT`、`ForgeVersion`、`ForgeModContainer`、`RegistryEvent`、`TickEvent`、`ModContainer`。真实 Fabric **1.21.1** 与 **1.21.11** 专用服务端冒烟均 18 项全过。
 - 细则（数据模型、4 条宿主规则、归一表、验证）：`docs/TRANSLATION-LAYER.md`。
 
 ### 3.2 原双 hub 去哪了

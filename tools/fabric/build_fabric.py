@@ -12,7 +12,8 @@ Hosts built by default: 1.21.1 and 1.21.11 (pass --mc to choose).
 What it does, for each host <mc>
   1. Downloads (once, cached under build/fabric-<mc>/cache):
        - fabric-loader 0.20.1 (compile-time API of PreLaunchEntrypoint),
-       - the host's Yarn mergedv2 mappings (official -> intermediary -> named).
+       - the host's Yarn mergedv2 mappings (official -> intermediary -> named),
+       - log4j-api 2.17.1 (compile-time only, for the FMLLog shim; Minecraft ships it at run time).
      and, once (cached under build/fabric-1.21.1/cache):
        - Mojang's 1.21.1 client mappings (official -> Mojang) and Yarn's 1.21.1 mergedv2.
   2. Builds the canonical table (1.21.1 Mojang -> intermediary), then filters it to the host:
@@ -53,6 +54,12 @@ DEFAULT_HOSTS = ["1.21.1", "1.21.11"]
 FABRIC_LOADER_VERSION = "0.20.1"
 MOD_VERSION = "0.1.0"
 MOD_ID = "legacyconnector-fabric"
+# Compile-time only: FMLLog (net.minecraftforge.fml.common) logs through log4j2, which Minecraft itself
+# ships at run time; the jar is never packaged into the mod.
+LOG4J_API_VERSION = "2.17.1"
+LOG4J_API_URL = (
+    f"https://repo1.maven.org/maven2/org/apache/logging/log4j/log4j-api/{LOG4J_API_VERSION}/log4j-api-{LOG4J_API_VERSION}.jar"
+)
 
 LOADER_URL = (
     f"https://maven.fabricmc.net/net/fabricmc/fabric-loader/{FABRIC_LOADER_VERSION}/"
@@ -119,6 +126,14 @@ def fetch(url: str, dest: Path, timeout: int = 120) -> None:
     with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
         shutil.copyfileobj(resp, out)
     tmp.replace(dest)
+
+
+def ensure_log4j(repo: Path) -> Path:
+    """Compile-time log4j-api for the FMLLog shim (cached under build/fabric-1.21.1/cache)."""
+    cache = repo / "build" / f"fabric-{CANONICAL_MC}" / "cache"
+    jar = cache / f"log4j-api-{LOG4J_API_VERSION}.jar"
+    fetch(LOG4J_API_URL, jar)
+    return jar
 
 
 def resolve_client_mappings_url(mc: str) -> str:
@@ -361,6 +376,7 @@ def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, 
     if classes_dir.exists():
         shutil.rmtree(classes_dir)
     classes_dir.mkdir(parents=True)
+    log4j_jar = ensure_log4j(repo)
     cmd = [
         java_tool("javac"),
         "--release",
@@ -368,7 +384,7 @@ def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, 
         "-encoding",
         "UTF-8",
         "-cp",
-        str(loader_jar),
+        os.pathsep.join([str(loader_jar), str(log4j_jar)]),
         "-d",
         str(classes_dir),
         *map(str, sources),
@@ -585,9 +601,55 @@ DEMOS = [
             ),
             "net/minecraftforge/fml/common/Loader.java": (
                 "package net.minecraftforge.fml.common;\n"
+                "import java.util.List;\n"
+                "import java.util.Map;\n"
                 "public class Loader {\n"
+                "    public static Loader instance() { return null; }\n"
                 "    public static boolean isModLoaded(String modid) { return false; }\n"
                 "    public static boolean isDedicatedServer() { return false; }\n"
+                "    public Map<String, ModContainer> getIndexedModList() { return null; }\n"
+                "    public List<ModContainer> getActiveModList() { return null; }\n"
+                "    public ModContainer getModContainer(String modid) { return null; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/ModContainer.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "public interface ModContainer { String getModId(); String getName(); String getVersion(); Object getMod(); ModMetadata getMetadata(); }\n"
+            ),
+            "net/minecraftforge/fml/common/FMLLog.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "public class FMLLog { public static void info(String format, Object... data) {} }\n"
+            ),
+            "net/minecraftforge/common/ForgeVersion.java": (
+                "package net.minecraftforge.common;\n"
+                "public class ForgeVersion { public static final String mcVersion = \"1.12.2\"; public static final String majorVersion = \"14\"; public static final String minorVersion = \"23\"; }\n"
+            ),
+            "net/minecraftforge/common/ForgeModContainer.java": (
+                "package net.minecraftforge.common;\n"
+                "public class ForgeModContainer { public static boolean forgeCloudsEnabled = true; }\n"
+            ),
+            "net/minecraftforge/common/util/Constants.java": (
+                "package net.minecraftforge.common.util;\n"
+                "public class Constants { public static class NBT { public static final byte TAG_COMPOUND = 10; } }\n"
+            ),
+            "net/minecraftforge/event/RegistryEvent.java": (
+                "package net.minecraftforge.event;\n"
+                "import net.minecraftforge.fml.common.eventhandler.Event;\n"
+                "import net.minecraftforge.registries.IForgeRegistry;\n"
+                "import net.minecraftforge.registries.IForgeRegistryEntry;\n"
+                "public class RegistryEvent<T extends IForgeRegistryEntry<T>> extends Event {\n"
+                "    public static class Register<T extends IForgeRegistryEntry<T>> extends RegistryEvent<T> {\n"
+                "        private final IForgeRegistry<T> registry;\n"
+                "        public Register(IForgeRegistry<T> registry) { this.registry = registry; }\n"
+                "        public IForgeRegistry<T> getRegistry() { return registry; }\n"
+                "    }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/gameevent/TickEvent.java": (
+                "package net.minecraftforge.fml.common.gameevent;\n"
+                "import net.minecraftforge.fml.common.eventhandler.Event;\n"
+                "public class TickEvent extends Event {\n"
+                "    public static class ServerTickEvent extends TickEvent {}\n"
                 "}\n"
             ),
             "net/minecraftforge/fml/common/event/FMLLoadCompleteEvent.java": (
@@ -669,10 +731,15 @@ DEMOS = [
             ),
             "net/minecraftforge/fml/common/eventhandler/EventBus.java": (
                 "package net.minecraftforge.fml.common.eventhandler;\n"
-                "public class EventBus {\n"
+                "public class EventBus implements IEventBus {\n"
                 "    public void register(Object target) {}\n"
+                "    public void unregister(Object target) {}\n"
                 "    public boolean post(Event event) { return false; }\n"
                 "}\n"
+            ),
+            "net/minecraftforge/fml/common/eventhandler/IEventBus.java": (
+                "package net.minecraftforge.fml.common.eventhandler;\n"
+                "public interface IEventBus { void register(Object target); void unregister(Object target); boolean post(Event event); }\n"
             ),
             "net/minecraftforge/fml/common/eventhandler/SubscribeEvent.java": (
                 "package net.minecraftforge.fml.common.eventhandler;\n"
@@ -688,17 +755,18 @@ DEMOS = [
                 "import net.minecraftforge.fml.common.eventhandler.EventBus;\n"
                 "public class MinecraftForge { public static final EventBus EVENT_BUS = new EventBus(); }\n"
             ),
-            "net/minecraftforge/fml/common/registry/IForgeRegistryEntry.java": (
-                "package net.minecraftforge.fml.common.registry;\n"
+            "net/minecraftforge/registries/IForgeRegistryEntry.java": (
+                "package net.minecraftforge.registries;\n"
                 "public interface IForgeRegistryEntry<T> { String getRegistryName(); T setRegistryName(String name); }\n"
             ),
-            "net/minecraftforge/fml/common/registry/IForgeRegistry.java": (
-                "package net.minecraftforge.fml.common.registry;\n"
+            "net/minecraftforge/registries/IForgeRegistry.java": (
+                "package net.minecraftforge.registries;\n"
                 "import java.util.Collection;\n"
-                "public interface IForgeRegistry<T> { void register(T value); T getValue(String name); Collection<String> getKeys(); }\n"
+                "public interface IForgeRegistry<T> extends Iterable<T> { void register(T value); T getValue(String name); Collection<String> getKeys(); }\n"
             ),
             "net/minecraftforge/fml/common/registry/GameRegistry.java": (
                 "package net.minecraftforge.fml.common.registry;\n"
+                "import net.minecraftforge.registries.IForgeRegistry;\n"
                 "public class GameRegistry {\n"
                 "    public static <K> IForgeRegistry<K> findRegistry(Class<K> type) { return null; }\n"
                 "    public static <K> K register(K value) { return value; }\n"
@@ -762,6 +830,28 @@ DEMOS = [
                 "    public static void onPing(LegacyForgeDemo.PingEvent event) { seen = \"sub:\" + event.getMessage(); }\n"
                 "}\n"
             ),
+            "demo/forgedemo/RegisterWatcher.java": (
+                "package demo.forgedemo;\n"
+                "import net.minecraftforge.event.RegistryEvent;\n"
+                "import net.minecraftforge.fml.common.Mod;\n"
+                "import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;\n"
+                "import net.minecraftforge.fml.common.gameevent.TickEvent;\n"
+                "@Mod.EventBusSubscriber(modid = \"forgedemo\")\n"
+                "public class RegisterWatcher {\n"
+                "    public static int seen = 0;\n"
+                "    @SubscribeEvent\n"
+                "    public static void onRegister(RegistryEvent.Register<LegacyForgeDemo.TestEntry> event) {\n"
+                "        seen++;\n"
+                "        LegacyForgeDemo.TestEntry extra = new LegacyForgeDemo.TestEntry();\n"
+                "        extra.setRegistryName(\"forgedemo:event_entry\");\n"
+                "        event.getRegistry().register(extra);\n"
+                "    }\n"
+                "    @SubscribeEvent\n"
+                "    public static void onServerTick(TickEvent.ServerTickEvent event) {\n"
+                "        // scanned by the lifecycle, never posted by the translation layer\n"
+                "    }\n"
+                "}\n"
+            ),
             "demo/forgedemo/LegacyForgeDemo.java": (
                 "package demo.forgedemo;\n"
                 "import net.minecraftforge.common.MinecraftForge;\n"
@@ -784,8 +874,16 @@ DEMOS = [
                 "import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;\n"
                 "import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;\n"
                 "import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;\n"
+                "import net.minecraftforge.common.ForgeModContainer;\n"
+                "import net.minecraftforge.common.ForgeVersion;\n"
+                "import net.minecraftforge.common.util.Constants;\n"
+                "import net.minecraftforge.event.RegistryEvent;\n"
+                "import net.minecraftforge.fml.common.FMLLog;\n"
+                "import net.minecraftforge.fml.common.ModContainer;\n"
+                "import net.minecraftforge.fml.common.eventhandler.IEventBus;\n"
                 "import net.minecraftforge.fml.common.registry.GameRegistry;\n"
-                "import net.minecraftforge.fml.common.registry.IForgeRegistryEntry;\n"
+                "import net.minecraftforge.registries.IForgeRegistry;\n"
+                "import net.minecraftforge.registries.IForgeRegistryEntry;\n"
                 "@Mod(modid = \"forgedemo\", name = \"Legacy Forge Demo\", version = \"1.2\", mcversion = \"1.12.2\")\n"
                 "public class LegacyForgeDemo {\n"
                 "    private static final StringBuilder LOG = new StringBuilder();\n"
@@ -798,6 +896,8 @@ DEMOS = [
                 "    private static int channelMessages = -1;\n"
                 "    private static String cfgSummary = \"?\";\n"
                 "    private static String loaderSummary = \"?\";\n"
+                "    private static String shimSummary = \"?\";\n"
+                "    private static String eventSummary = \"?\";\n"
                 "    @Mod.Instance\n"
                 "    public static LegacyForgeDemo instance;\n"
                 "    @Mod.Instance\n"
@@ -834,6 +934,16 @@ DEMOS = [
                 "        cfg.save();\n"
                 "        cfgSummary = \"answer=\" + answer + \",enabled=\" + enabled;\n"
                 "        loaderSummary = Loader.isModLoaded(\"forgedemo\") + \"/\" + Loader.isModLoaded(\"absentmod\") + \"/\" + Loader.isDedicatedServer();\n"
+                "        FMLLog.info(\"forgedemo preInit: side=%s\", sideName);\n"
+                "        IEventBus bus = MinecraftForge.EVENT_BUS;\n"
+                "        ModContainer self = Loader.instance().getModContainer(\"forgedemo\");\n"
+                "        ModContainer mc = Loader.instance().getModContainer(\"minecraft\");\n"
+                "        shimSummary = \"forge=\" + ForgeVersion.majorVersion + \".\" + ForgeVersion.minorVersion\n"
+                "                + \",nbt=\" + Constants.NBT.TAG_COMPOUND\n"
+                "                + \",clouds=\" + ForgeModContainer.forgeCloudsEnabled\n"
+                "                + \",self=\" + (self == null ? \"null\" : self.getModId() + \"@\" + self.getVersion())\n"
+                "                + \",mc=\" + (mc == null || mc.getVersion().isEmpty() ? \"bad\" : \"ok\")\n"
+                "                + \",bus=\" + (bus != null);\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
                 "        MinecraftForge.EVENT_BUS.register(this);\n"
                 "        registryName = GameRegistry.register(new TestEntry(), \"forgedemo\", \"test_entry\").getRegistryName();\n"
@@ -846,6 +956,11 @@ DEMOS = [
                 "    public void init(FMLInitializationEvent event) {\n"
                 "        LOG.append(\">init\");\n"
                 "        MinecraftForge.EVENT_BUS.post(new PingEvent(\"hello-bus\"));\n"
+                "        IForgeRegistry<TestEntry> registry = GameRegistry.findRegistry(TestEntry.class);\n"
+                "        MinecraftForge.EVENT_BUS.post(new RegistryEvent.Register<TestEntry>(registry));\n"
+                "        int iterated = 0;\n"
+                "        for (TestEntry entry : registry) iterated++;\n"
+                "        eventSummary = \"seen=\" + RegisterWatcher.seen + \",keys=\" + registry.getKeys().size() + \",iter=\" + iterated;\n"
                 "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void postInit(FMLPostInitializationEvent event) { LOG.append(\">postInit\"); }\n"
@@ -863,7 +978,8 @@ DEMOS = [
                 "                + \" proxy=\" + proxyName + \" side=\" + sideName + \" watcher=\" + BusWatcher.seen\n"
                 "                + \" registry=\" + registryName + \" netMsgs=\" + channelMessages\n"
                 "                + \" inst=\" + (instance == null ? \"bad\" : instance.whoAmI()) + \"/\" + instanceModId\n"
-                "                + \" cfg=\" + cfgSummary + \" loading=\" + loaderSummary;\n"
+                "                + \" cfg=\" + cfgSummary + \" loading=\" + loaderSummary\n"
+                "                + \" shim=\" + shimSummary + \" event=\" + eventSummary;\n"
                 "    }\n"
                 "}\n"
             )

@@ -39,7 +39,7 @@ INSTALLER_VERSION = "1.1.2"
 JAVA_HOME = os.environ.get("JAVA_HOME")
 TRUSTSTORE = "/etc/ssl/certs/java/cacerts"
 EXPECT = [
-    "[legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 5899 classes",
+    "[legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 5923 classes",
     "[legacyconnector-fabric] member translation: ",
     "[legacyconnector-fabric] served legacydemoblock (legacy-demo-block-1.20.1.jar, mcversion 1.20.1): 1/1 classes remapped",
     "[legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped",
@@ -51,8 +51,9 @@ EXPECT = [
     "probe demo.member.MemberProbe#floorOf -> floor(2.9)=2",
     "probe demo.member.MemberProbe#roundUpOf -> roundUp(5,4)=8",
     "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit>loadComplete>serverStarting (6 handlers, 1 proxy fields, 2 instance fields on SERVER)",
-    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit>loadComplete>serverStarting config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1 inst=ok/forgedemo cfg=answer=42,enabled=true loading=true/false/true",
-    "forge event bus: 1 @Mod.EventBusSubscriber class(es) registered",
+    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit>loadComplete>serverStarting config=forgedemo.cfg bus=hello-bus proxy=server-proxy side=SERVER watcher=sub:hello-bus registry=forgedemo:test_entry netMsgs=1 inst=ok/forgedemo cfg=answer=42,enabled=true loading=true/false/true shim=forge=14.23,nbt=10,clouds=true,self=forgedemo@1.0,mc=ok,bus=true event=seen=1,keys=2,iter=2",
+    "forgedemo preInit: side=SERVER",
+    "forge event bus: 2 @Mod.EventBusSubscriber class(es) registered",
     "Done (",
 ]
 DEMOS = [

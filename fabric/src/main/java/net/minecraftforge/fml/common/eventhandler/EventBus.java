@@ -14,7 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * accepts the event class, HIGHEST priority first; a canceled event only reaches handlers with
  * {@code receiveCanceled = true} (Forge semantics).
  */
-public class EventBus {
+public class EventBus implements IEventBus {
     private final List<Object> listeners = new CopyOnWriteArrayList<>();
 
     public void register(Object target) {

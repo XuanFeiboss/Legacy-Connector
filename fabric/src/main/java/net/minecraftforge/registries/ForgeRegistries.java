@@ -1,7 +1,6 @@
 package net.minecraftforge.registries;
 
 import net.minecraftforge.fml.common.registry.GameRegistry;
-import net.minecraftforge.fml.common.registry.IForgeRegistry;
 
 /**
  * Forge 1.13.2+ {@code ForgeRegistries} shim: the well-known registry slots, served by the same

@@ -82,6 +82,24 @@ def main() -> int:
             continue
         rows[x] = z
 
+    # 3b. inner-class derivation.  An inner class Outer$Inner whose outer class got a row above, and whose
+    # derived 1.14.4 Mojang name (Mojang(Outer)$Inner) exists in the 1.14.4 client class universe, gets
+    # that row; iterated to a fixpoint so nested inner classes (Outer$Inner$Deeper) follow their outer.
+    mojang_universe = set(obf_moj.values())
+    derived = 0
+    grew = True
+    while grew:
+        grew = False
+        for x in sorted(ts1122.classes):
+            if x in rows or "$" not in x:
+                continue
+            outer, inner = x.rsplit("$", 1)
+            z = rows.get(outer)
+            if z is not None and f"{z}${inner}" in mojang_universe:
+                rows[x] = f"{z}${inner}"
+                derived += 1
+                grew = True
+
     out = repo / "loader/src/main/resources/legacyconnector/forward/1.12.2/mc-classes.tsv"
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="\n") as f:
@@ -90,7 +108,7 @@ def main() -> int:
         for x in sorted(rows):
             f.write(f"{x}\t{rows[x]}\n")
     changed = sum(1 for x, z in rows.items() if x != z)
-    print(f"1.12.2 -> 1.14.4: {len(rows)} classes ({paired_1132} paired 1.12.2->1.13.2; {changed} renamed, {len(rows)-changed} name-stable)")
+    print(f"1.12.2 -> 1.14.4: {len(rows)} classes ({paired_1132} paired 1.12.2->1.13.2; {derived} derived inner classes; {changed} renamed, {len(rows)-changed} name-stable)")
     print(f"unpaired 1.12.2 classes (no 1.13.2/1.14.4 counterpart): {len(ts1122.classes) - paired_1132}")
     print(f"MCP 1.14.4 -> Mojang 1.14.4 class rows joined: {len(mcp_to_mojang)}")
     return 0

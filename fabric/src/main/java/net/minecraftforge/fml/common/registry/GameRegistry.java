@@ -5,6 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import net.minecraftforge.registries.IForgeRegistry;
+import net.minecraftforge.registries.IForgeRegistryEntry;
+
 /**
  * Forge 1.12.2 {@code GameRegistry} shim (register-time). The real 1.12.2 signatures
  * {@code register(Block)} / {@code register(Item)} / {@code registerBlock(Block, String)} need the
@@ -44,6 +47,11 @@ public final class GameRegistry {
         @Override
         public synchronized Collection<T> getValues() {
             return java.util.List.copyOf(values.values());
+        }
+
+        @Override
+        public synchronized java.util.Iterator<T> iterator() {
+            return getValues().iterator();
         }
     }
 

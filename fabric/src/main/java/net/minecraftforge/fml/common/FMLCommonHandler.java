@@ -20,4 +20,25 @@ public class FMLCommonHandler {
     public Side getEffectiveSide() {
         return getSide();
     }
+
+    // ---- Forge 1.12.2 lifecycle no-ops: mods call them at startup; on the Fabric host there is nothing
+    // to drive (window messages, client key/mouse input, renderer reload, branding, explicit exit). ----
+
+    public void computeBranding() {}
+
+    public void processWindowMessages() {}
+
+    public void fireKeyInput() {}
+
+    public void fireMouseInput() {}
+
+    public void reloadRenderers() {}
+
+    public void handleExit(int exitCode) {}
+
+    /** Forge 1.12.2 strips Minecraft formatting codes ({@code §x}) from a string. */
+    public static String stripSpecialChars(String str) {
+        if (str == null) return null;
+        return str.replaceAll("\u00a7.", "");
+    }
 }
