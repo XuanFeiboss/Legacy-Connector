@@ -108,23 +108,33 @@
 对既有代码只动一行：`LegacyModLocator.findCandidates(...)` 开头加 `TranslationLayer.load();`。
 **没有**改动 `LegacyRemapper` 等翻译 pass（Slice 2 才接）。
 
-Fabric 1.21.1 模组（`fabric-1.21.1/` + `tools/fabric-1.21.1/build_fabric.py`）：
+Fabric 1.21.1 模组（`fabric-1.21.1/` + `tools/fabric-1.21.1/build_fabric.py` + `smoke_server.py`）：
 
 ```
 Fabric Loader → preLaunch 入口 Fabric1211PreLaunch.onPreLaunch()
              → Fabric1211TranslationLayer.load()
                   ClassRuleSources.loadAll() → SingleClassRule（与 NeoForge 同一份）
                   HostBinding.fabric1211(Fabric1211Names.load())   ← jar 内 1.21.1-intermediary.tsv（构建时生成）
+             → Fabric1211LegacyMods.serveAll(gameDir, layer)        ← 翻译管线（类名）
+                  mods/ 里带 mcmod.info、无 fabric.mod.json 的 jar → 读 mcversion（源版本）
+                  ClassFileRemapper：常量池类引用 / 描述符 走 layer.translate(mcversion, 类名)
+                  写 .legacyconnector-fabric/remapped/<jar>-<mcversion>-remapped.jar
+                  FabricLauncher.addToClassPath(jar) + Knot.addUrlFwd(url) → 挂上游戏类加载器
+Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打印服务结果；跑 probe.txt 自测
 ```
 
 | 文件 | 职责 |
 |---|---|
-| `fabric-1.21.1/src/main/resources/fabric.mod.json` | id `legacyconnector-fabric`，`entrypoints.preLaunch`，`minecraft ~1.21.1`，`java >=21` |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211PreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：加载翻译层并打印统计 |
+| `fabric-1.21.1/src/main/resources/fabric.mod.json` | id `legacyconnector-fabric`，`entrypoints.preLaunch` + `main`，`minecraft ~1.21.1`，`java >=21` |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211PreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：加载翻译层、调 `Fabric1211LegacyMods.serveAll` |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211TranslationLayer.java` | 用 Fabric 绑定构建 `TranslationLayer`，单例（DCL） |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Names.java` | 读 `legacyconnector/fabric/1.21.1-intermediary.tsv`（8,262 个类） |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211LegacyMods.java` | legacy Forge 模组发现（`mcmod.info` 的 `mcversion`）、重映射 jar、挂 Knot 类加载器 |
+| `fabric-1.21.1/src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写：`CONSTANT_Class` 名、`NameAndType`/`MethodType` 描述符；无 ASM |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务的 legacy 模组、跑 `META-INF/legacyconnector/probe.txt` 自测行 |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
-| `tools/fabric-1.21.1/build_fabric.py` | 下载 → 生成 Mojang→intermediary 表 → 编译 → 打 jar → 自检 |
+| `tools/fabric-1.21.1/build_fabric.py` | 下载 → 生成 Mojang→intermediary 表 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
+| `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 1.21.1 服务端冒烟测试（官方服务端安装器 + 离线平坦世界） |
 
 ## 6. 验证（做了什么、没做什么）
 
@@ -143,6 +153,15 @@ Fabric Loader → preLaunch 入口 Fabric1211PreLaunch.onPreLaunch()
   1.15.2 `Language` → `class_1077`，1.20.1 `BufferBuilder` → `class_287`；1.6.4 `Icon` → 规范名 `net/minecraft/util/IIcon` 回退；
   1.12.2 `net/minecraft/block/Block` 规则断点保持原名）；把 fabric-loader jar 放进 classpath 时 `Fabric1211PreLaunch`
   是 `PreLaunchEntrypoint` 实例，`onPreLaunch()` 正常执行并打印 4883 类 / 20758 别名统计。
+- **做了（Fabric 1.21.1 翻译管线 + 真服务端实跑，2026-12-26）**：`python3 tools/fabric-1.21.1/smoke_server.py`
+  起真实 Fabric Loader 0.20.1 + MC 1.21.1 专用服务端（离线、平坦世界），`mods/` 放本模组 + 两个演示 legacy mod：
+  - 1.20.1 演示（`Block`）→ `[legacyconnector-fabric] served legacydemoblock ... 1/1 classes remapped [on Knot classpath]`，
+    探针 `demo.LegacyProbe#blockClassName -> net.minecraft.class_2248`；
+  - 1.15.2 演示（`net/minecraft/world/item/UseOnContext`，1.16.5 改名 `world/item/context/UseOnContext`）→
+    `served legacydemocontext ... 1/1 classes remapped [on Knot classpath]`，探针
+    `demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838`；
+  - 服务端 `Done (1.308s)!`；重映射后常量池 `#7 = Class #22 // net/minecraft/class_2248`、`ldc #7`。
+  注意：只翻译类名；成员名（SRG/MCP）、Forge API shim、注册表/事件/网络桥尚未接，所以完整 1.12.2 Forge 模组还不能在 Fabric 上跑。
 - **没做**：`tools/dev/gate.sh` 仍跑不了（4 GiB 云主机在 NeoForm `decompile` 整机重启，见 ROADMAP Phase 0），
   所以整模块 `compileJava` 与 `LegacyModLocator` 那一行没有过 Gradle 编译；但那一行只是调用本包 `load()`，
   本包只用 `LegacyVersion` + JDK，已独立编译验证。
@@ -154,8 +173,8 @@ Fabric Loader → preLaunch 入口 Fabric1211PreLaunch.onPreLaunch()
    依赖：先有 ≥8 GB 的机器跑通 gate。
 2. **Slice 3 — 宿主绑定**：`HostBinding` 的 1.21.2 → 26.3 实现（每个宿主一个，名字空间 + 该宿主的 redirect 表）；
    老宿主反向 binding（1.7.10 宿主跑 1.12.2 模组）= 同一个接口反向实现，单独立项。
-3. **Fabric 侧后续**：把翻译管线接到 Fabric（mixin 改写 / 引用重写 / 注册表桥）并补 Fabric 端 legacy shim 槽；
-   届时 Fabric 绑定的 legacy 分支不再回退规范名。
+3. **Fabric 侧后续**：类名管线已接通（preLaunch 发现 → 常量池重写 → Knot 类路径）；下一步是成员名（SRG/MCP → Mojang）、
+   Forge API 的 Fabric 端 shim、注册表 / 事件 / 网络桥（mixin 改写），以及 Fabric 绑定的 legacy 分支不再回退规范名。
 4. **Slice 4 — 别名表回填**：1.12.2 → 1.13.2 边界表（现在缺失：1.12.2 名字自成 legacy 身份 → 落 v1_12_2 shim 槽，
    与今天行为一致）、1.7.10 → 1.8.9、Beta `official-named.tsv`、`neighbour.tsv`；生成脚本直接产出别名行，
    单一规则的数据文件统一为 `legacyconnector/rule/` 下 TSV。

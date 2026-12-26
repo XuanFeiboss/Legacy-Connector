@@ -259,7 +259,96 @@ def main() -> int:
         ],
         check=True,
     )
+
+    # 6. demo legacy mod jars for the real Fabric server smoke test
+    demo_out = repo / "fabric-1.21.1" / "build" / "demo-mods"
+    if demo_out.exists():
+        shutil.rmtree(demo_out)
+    for demo in DEMOS:
+        build_demo_mod(demo, repo / "build" / "fabric-1.21.1" / "demo-src" / demo["modid"], demo_out)
     return 0
+
+
+DEMOS = [
+    {
+        "jar": "legacy-demo-block-1.20.1.jar",
+        "modid": "legacydemoblock",
+        "name": "Legacy Demo Block (1.20.1)",
+        "mcversion": "1.20.1",
+        "stubs": {
+            "net/minecraft/world/level/block/Block.java": (
+                "package net.minecraft.world.level.block;\npublic class Block {}\n"
+            )
+        },
+        "sources": {
+            "demo/LegacyProbe.java": (
+                "package demo;\n"
+                "import net.minecraft.world.level.block.Block;\n"
+                "public class LegacyProbe {\n"
+                "    public static String blockClassName() {\n"
+                "        return Block.class.getName();\n"
+                "    }\n"
+                "}\n"
+            )
+        },
+        "probe": "demo.LegacyProbe#blockClassName",
+    },
+    {
+        # 1.15.2 -> 1.16.5 rename (UseOnContext moved into world/item/context) -> intermediary class_1838; a server-side class
+        "jar": "legacy-demo-context-1.15.2.jar",
+        "modid": "legacydemocontext",
+        "name": "Legacy Demo Context (1.15.2)",
+        "mcversion": "1.15.2",
+        "stubs": {
+            "net/minecraft/world/item/UseOnContext.java": (
+                "package net.minecraft.world.item;\npublic class UseOnContext {}\n"
+            )
+        },
+        "sources": {
+            "demo/old/OldContextProbe.java": (
+                "package demo.old;\n"
+                "import net.minecraft.world.item.UseOnContext;\n"
+                "public class OldContextProbe {\n"
+                "    public static String contextClassName() {\n"
+                "        return UseOnContext.class.getName();\n"
+                "    }\n"
+                "}\n"
+            )
+        },
+        "probe": "demo.old.OldContextProbe#contextClassName",
+    },
+]
+
+
+def build_demo_mod(demo: dict, work: Path, out_dir: Path) -> None:
+    """Compiles a tiny 'legacy Forge mod' jar: probes compiled against old-version stub classes, mcmod.info, probe list."""
+    import json
+
+    if work.exists():
+        shutil.rmtree(work)
+    src = work / "src"
+    classes = work / "classes"
+    classes.mkdir(parents=True)
+    java_files = []
+    for rel, text in {**demo["stubs"], **demo["sources"]}.items():
+        path = src / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        java_files.append(str(path))
+    subprocess.run([java_tool("javac"), "--release", "21", "-d", str(classes), *java_files], check=True)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jar_path = out_dir / demo["jar"]
+    info = [{"modid": demo["modid"], "name": demo["name"], "version": "1.0", "mcversion": demo["mcversion"]}]
+    with zipfile.ZipFile(jar_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mcmod.info", json.dumps(info))
+        z.writestr("META-INF/legacyconnector/probe.txt", demo["probe"] + "\n")
+        for path in sorted(p for p in classes.rglob("*.class") if p.is_file()):
+            rel = path.relative_to(classes).as_posix()
+            if rel.startswith("net/minecraft/"):
+                continue  # the stub was only there so javac had a type to compile against
+            z.write(path, rel)
+    print("demo legacy mod:", jar_path.relative_to(out_dir.parents[1]), f"({jar_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

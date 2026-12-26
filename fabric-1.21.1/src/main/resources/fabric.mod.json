@@ -13,6 +13,9 @@
   "entrypoints": {
     "preLaunch": [
       "org.kylebeep.legacyconnector.fabric.Fabric1211PreLaunch"
+    ],
+    "main": [
+      "org.kylebeep.legacyconnector.fabric.Fabric1211Mod"
     ]
   },
   "depends": {
