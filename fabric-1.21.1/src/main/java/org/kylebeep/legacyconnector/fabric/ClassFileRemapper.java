@@ -13,26 +13,41 @@ import java.util.function.UnaryOperator;
 
 /**
  * Class-file rewriter of the Fabric translation pipeline: rewrites every class reference in a class's
- * constant pool through one name mapper ({@code internalName -> loader internalName}) and copies the rest
- * of the class file byte for byte.
+ * constant pool through one name mapper ({@code internalName -> loader internalName}) and, when a
+ * member mapper is given, rewrites the member names of field/method references ({@code Fieldref},
+ * {@code Methodref}, {@code InterfaceMethodref}) through it. Everything else is copied byte for byte.
  *
- * <p>Rewritten: {@code CONSTANT_Class} names (including array classes and the {@code this_class} the class
- * is defined under), descriptors in {@code CONSTANT_NameAndType} (field and method types) and
- * {@code CONSTANT_MethodType}. Not rewritten (members, not classes): field/method names, string constants,
- * generic {@code Signature} attributes.</p>
+ * <p>Rewritten: {@code CONSTANT_Class} names (including array classes and the {@code this_class} the
+ * class is defined under), descriptors in {@code CONSTANT_NameAndType} and {@code CONSTANT_MethodType},
+ * and the member name of the three reference kinds (owner-aware: a shared {@code NameAndType} is copied,
+ * not mutated, when one owner needs a different name). Not rewritten: string constants, generic
+ * {@code Signature} attributes, {@code InvokeDynamic} names (rare in 1.12.2 Forge mods).</p>
  *
  * <p>No ASM: the mod runs at preLaunch and only gets the JDK and fabric-loader-visible classes.</p>
  */
 public final class ClassFileRemapper {
     private ClassFileRemapper() {}
 
+    /** Maps a member (owner/name/descriptor in their source, as-written forms) to a new member name, or null to leave it. */
+    @FunctionalInterface
+    public interface MemberMapper {
+        String map(String owner, String name, String desc);
+    }
+
+    /** Remaps class references only (member names are left untouched). */
+    public static byte[] remap(byte[] classBytes, UnaryOperator<String> classNameMapper) throws IOException {
+        return remap(classBytes, classNameMapper, null);
+    }
+
     /**
-     * Remaps the class references of {@code classBytes}.
+     * Remaps the class references of {@code classBytes} and, when {@code memberMapper} is non-null, the
+     * member names of field/method references.
      *
-     * @return the new class bytes, or the same array when no reference changed
+     * @return the new class bytes, or the same array when nothing changed
      * @throws IOException when the input is not a class file this rewriter understands
      */
-    public static byte[] remap(byte[] classBytes, UnaryOperator<String> classNameMapper) throws IOException {
+    public static byte[] remap(byte[] classBytes, UnaryOperator<String> classNameMapper, MemberMapper memberMapper)
+            throws IOException {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(classBytes));
         if (in.readInt() != 0xCAFEBABE) throw new IOException("not a class file");
         int minor = in.readUnsignedShort();
@@ -77,8 +92,27 @@ public final class ClassFileRemapper {
         for (int i = 1; i < count; i++) {
             if (tags[i] == 1 && !utf8Index.containsKey(utf8[i])) utf8Index.put(utf8[i], i);
         }
-        List<String> appended = new ArrayList<>();
+        // Entries appended to the pool after the original ones: a String is CONSTANT_Utf8, an int[]{nameIdx, descIdx} is CONSTANT_NameAndType.
+        List<Object> appended = new ArrayList<>();
         boolean[] changed = {false};
+
+        // Pre-pass (before any mutation): the member name of each field/method reference, computed from the
+        // original owner/name/descriptor, and the remapped descriptor of each NameAndType.
+        String[] remappedDesc = new String[count];
+        String[] memberName = new String[count];
+        if (memberMapper != null) {
+            for (int i = 1; i < count; i++) {
+                int tag = tags[i];
+                if (tag == 9 || tag == 10 || tag == 11) {
+                    String owner = utf8[a[a[i]]];
+                    int nat = b[i];
+                    String name = utf8[a[nat]];
+                    String desc = utf8[b[nat]];
+                    String mapped = memberMapper.map(owner, name, desc);
+                    if (mapped != null && !mapped.equals(name)) memberName[i] = mapped;
+                }
+            }
+        }
 
         for (int i = 1; i < count; i++) {
             switch (tags[i]) {
@@ -90,10 +124,11 @@ public final class ClassFileRemapper {
                         changed[0] = true;
                     }
                 }
-                case 12 -> { // CONSTANT_NameAndType: descriptor only (member names are not class names)
+                case 12 -> { // CONSTANT_NameAndType: descriptor only (the member name is handled per reference)
                     String desc = utf8[b[i]];
                     String mapped = rewriteDescriptor(desc, safe);
                     if (!mapped.equals(desc)) {
+                        remappedDesc[i] = mapped;
                         b[i] = intern(mapped, utf8Index, appended, count);
                         changed[0] = true;
                     }
@@ -105,6 +140,15 @@ public final class ClassFileRemapper {
                         a[i] = intern(mapped, utf8Index, appended, count);
                         changed[0] = true;
                     }
+                }
+                case 9, 10, 11 -> { // field/method reference: rewrite its member name by copying the NameAndType
+                    if (memberName[i] == null) break;
+                    int nat = b[i];
+                    String desc = remappedDesc[nat] != null ? remappedDesc[nat] : utf8[b[nat]];
+                    int nameIdx = intern(memberName[i], utf8Index, appended, count);
+                    int descIdx = intern(desc, utf8Index, appended, count);
+                    b[i] = appendNameAndType(nameIdx, descIdx, appended, count);
+                    changed[0] = true;
                 }
                 default -> {
                 }
@@ -140,21 +184,34 @@ public final class ClassFileRemapper {
                 default -> throw new IOException("unsupported constant pool tag " + tag);
             }
         }
-        for (String s : appended) {
-            out.writeByte(1);
-            out.writeUTF(s);
+        for (Object entry : appended) {
+            if (entry instanceof String s) {
+                out.writeByte(1);
+                out.writeUTF(s);
+            } else {
+                int[] nat = (int[]) entry;
+                out.writeByte(12);
+                out.writeShort(nat[0]);
+                out.writeShort(nat[1]);
+            }
         }
         out.write(tail);
         out.flush();
         return bytes.toByteArray();
     }
 
-    private static int intern(String value, Map<String, Integer> utf8Index, List<String> appended, int count) {
+    private static int intern(String value, Map<String, Integer> utf8Index, List<Object> appended, int count) {
         Integer existing = utf8Index.get(value);
         if (existing != null) return existing;
         int index = count + appended.size();
         appended.add(value);
         utf8Index.put(value, index);
+        return index;
+    }
+
+    private static int appendNameAndType(int nameIdx, int descIdx, List<Object> appended, int count) {
+        int index = count + appended.size();
+        appended.add(new int[]{nameIdx, descIdx});
         return index;
     }
 

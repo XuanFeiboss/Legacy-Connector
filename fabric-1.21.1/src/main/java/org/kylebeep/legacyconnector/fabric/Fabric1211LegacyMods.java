@@ -62,6 +62,9 @@ public final class Fabric1211LegacyMods {
     /** Remaps and serves every legacy Forge mod jar in {@code gameDir/mods}. Called once, at preLaunch. */
     public static synchronized List<Served> serveAll(Path gameDir, TranslationLayer layer) {
         SERVED.clear();
+        Fabric1211Members members = Fabric1211Members.load(layer);
+        log("member translation: " + members.srgRows() + " SRG -> Mojang rows, "
+                + members.intermediaryRows() + " Mojang -> intermediary rows");
         Path modsDir = gameDir.resolve("mods");
         List<LegacyMod> mods = discover(modsDir);
         if (mods.isEmpty()) {
@@ -79,7 +82,7 @@ public final class Fabric1211LegacyMods {
             try {
                 String base = mod.jar().getFileName().toString().replaceFirst("(?i)\\.jar$", "");
                 Path out = outDir.resolve(base + "-" + mod.sourceVersion() + "-remapped.jar");
-                Served served = remap(mod, out, layer);
+                Served served = remap(mod, out, layer, members);
                 boolean hooked = false;
                 if (launcher != null) {
                     launcher.addToClassPath(out);
@@ -132,10 +135,11 @@ public final class Fabric1211LegacyMods {
         }
     }
 
-    private static Served remap(LegacyMod mod, Path outJar, TranslationLayer layer) throws IOException {
+    private static Served remap(LegacyMod mod, Path outJar, TranslationLayer layer, Fabric1211Members members) throws IOException {
         Files.createDirectories(outJar.getParent());
         int classes = 0;
         int changed = 0;
+        ClassFileRemapper.MemberMapper memberMapper = (owner, name, desc) -> members.remapMember(mod.sourceVersion(), owner, name, desc);
         try (ZipFile in = new ZipFile(mod.jar().toFile()); ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(outJar))) {
             Enumeration<? extends ZipEntry> entries = in.entries();
             while (entries.hasMoreElements()) {
@@ -147,7 +151,7 @@ public final class Fabric1211LegacyMods {
                 }
                 if (entry.getName().endsWith(".class")) {
                     classes++;
-                    byte[] remapped = ClassFileRemapper.remap(data, name -> layer.translate(mod.sourceVersion(), name));
+                    byte[] remapped = ClassFileRemapper.remap(data, name -> layer.translate(mod.sourceVersion(), name), memberMapper);
                     if (remapped != data) {
                         changed++;
                         data = remapped;

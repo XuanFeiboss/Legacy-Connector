@@ -45,17 +45,33 @@ public final class Fabric1211SelfCheck {
             failures.add(new String[] {"1.7.10 baj", "net/minecraft/client/renderer/ActiveRenderInfo", baj});
         }
 
+        // member-name leg: SRG id -> Mojang name -> intermediary name
+        Fabric1211Members members = Fabric1211Members.load(layer);
+        System.out.println("member tables: " + members.srgRows() + " SRG -> Mojang, " + members.intermediaryRows() + " Mojang -> intermediary");
+        checkMember(members, failures, "1.12.2", "net/minecraft/item/ItemStack", "func_77973_b",
+                "()Lnet/minecraft/item/Item;", "method_7909"); // getItem()LItem;
+        checkMember(members, failures, "1.12.2", "net/minecraft/util/math/MathHelper", "func_76128_c", "(D)I", "method_15357"); // floor
+        checkMember(members, failures, "1.12.2", "net/minecraft/item/ItemStack", "field_77994_a", "I", "field_8031"); // count
+
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
                 System.out.println("FAIL " + failure[0] + " -> " + failure[2] + " (expected " + failure[1] + ")");
             }
             System.exit(1);
         }
-        System.out.println("fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks)");
+        System.out.println("fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks + 3 members)");
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {
         String actual = layer.translate(version, name);
         if (!expected.equals(actual)) failures.add(new String[] {version + " " + name, expected, actual});
+    }
+
+    private static void checkMember(Fabric1211Members members, List<String[]> failures, String version,
+            String owner, String name, String desc, String expected) {
+        String actual = members.remapMember(version, owner, name, desc);
+        if (!expected.equals(actual)) {
+            failures.add(new String[] {"member " + owner + "#" + name + desc, expected, String.valueOf(actual)});
+        }
     }
 }

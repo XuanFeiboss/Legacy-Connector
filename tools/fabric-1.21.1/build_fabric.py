@@ -72,6 +72,11 @@ RULE_TABLES = [
     "forward/1.20.1/mc-classes.tsv",
 ]
 
+# Member-level tables (read by Fabric1211Members, not ClassRuleSources).
+MEMBER_TABLES = [
+    "forward/1.12.2/srg-mojang.tsv",
+]
+
 JAVA_HOME = os.environ.get("JAVA_HOME")
 
 
@@ -203,6 +208,19 @@ def main() -> int:
     table = generated / "legacyconnector" / "fabric" / f"{MC_VERSION}-intermediary.tsv"
     write_intermediary_table(parse_client_mappings(client_txt), parse_yarn_classes(yarn_tiny), table, yarn_version)
 
+    # 2b. Mojang -> intermediary member table (member-name translation leg), from the same inputs
+    member_table = generated / "legacyconnector" / "fabric" / f"{MC_VERSION}-intermediary-members.tsv"
+    subprocess.run(
+        [
+            sys.executable,
+            str(repo / "tools" / "compat" / "mojang_intermediary.py"),
+            str(client_txt),
+            str(yarn_jar),
+            str(member_table),
+        ],
+        check=True,
+    )
+
     # 3. compile
     rule_dir = repo / "loader" / "src" / "main" / "java" / "org" / "kylebeep" / "legacyconnector" / "loader" / "rule"
     legacy_version = rule_dir.parent / "LegacyVersion.java"
@@ -231,7 +249,7 @@ def main() -> int:
     fabric_res = repo / "fabric-1.21.1" / "src" / "main" / "resources"
     shutil.copyfile(fabric_res / "fabric.mod.json", res / "fabric.mod.json")
     rule_res = repo / "loader" / "src" / "main" / "resources" / "legacyconnector"
-    for rel in RULE_TABLES:
+    for rel in RULE_TABLES + MEMBER_TABLES:
         src = rule_res / rel
         dst = res / "legacyconnector" / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -341,6 +359,35 @@ DEMOS = [
             )
         },
         "probe": "demo.item.ItemProbe#itemStackClassName",
+    },
+    {
+        # 1.12.2 member-name translation: a real call to MathHelper.func_76128_c (floor) whose Methodref name
+        # is rewritten func_76128_c -> method_15357 and whose owner is rewritten MathHelper -> class_3532; the
+        # probe calls it, so a failed translation surfaces as NoSuchMethodError instead of floor(2.9)=2.
+        "jar": "legacy-demo-member-1.12.2.jar",
+        "modid": "legacydemomember",
+        "name": "Legacy Demo Member (1.12.2)",
+        "mcversion": "1.12.2",
+        "stubs": {
+            "net/minecraft/util/math/MathHelper.java": (
+                "package net.minecraft.util.math;\n"
+                "public class MathHelper {\n"
+                "    public static int func_76128_c(double value) { return (int) Math.floor(value); }\n"
+                "}\n"
+            )
+        },
+        "sources": {
+            "demo/member/MemberProbe.java": (
+                "package demo.member;\n"
+                "import net.minecraft.util.math.MathHelper;\n"
+                "public class MemberProbe {\n"
+                "    public static String floorOf() {\n"
+                "        return \"floor(2.9)=\" + MathHelper.func_76128_c(2.9);\n"
+                "    }\n"
+                "}\n"
+            )
+        },
+        "probe": "demo.member.MemberProbe#floorOf",
     },
     {
         # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit), @SidedProxy, @Mod.EventBusSubscriber,
