@@ -39,6 +39,8 @@ EXPECT = [
     "[legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped",
     "probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248",
     "probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838",
+    "[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)",
+    "probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg",
     "Done (",
 ]
 
@@ -58,7 +60,7 @@ def main() -> int:
     repo = Path(__file__).resolve().parents[2]
     mod_jar = repo / "fabric-1.21.1" / "build" / "legacyconnector-fabric-1.21.1-0.1.0.jar"
     demo_dir = repo / "fabric-1.21.1" / "build" / "demo-mods"
-    demos = ["legacy-demo-block-1.20.1.jar", "legacy-demo-context-1.15.2.jar"]
+    demos = ["legacy-demo-block-1.20.1.jar", "legacy-demo-context-1.15.2.jar", "legacy-demo-forge-1.12.2.jar"]
     if not mod_jar.exists() or any(not (demo_dir / d).exists() for d in demos):
         subprocess.run([sys.executable, str(repo / "tools" / "fabric-1.21.1" / "build_fabric.py")], check=True)
 

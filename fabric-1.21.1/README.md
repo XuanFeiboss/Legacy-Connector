@@ -21,8 +21,21 @@ Minecraft **1.21.1** 的 **Fabric** 模组形态：把加载期翻译层（单�
    - **重映射**：`ClassFileRemapper`（纯 Java、无 ASM）改写每个 `.class` 的常量池：`CONSTANT_Class` 名字、`CONSTANT_NameAndType` 描述符、`CONSTANT_MethodType` 描述符全部走 `layer.translate(mcversion, 类名)`；类自己的 `this_class` 不动。
      结果写到 `<gameDir>/.legacyconnector-fabric/remapped/<原jar名>-<mcversion>-remapped.jar`。
    - **挂上类加载器**：`FabricLauncher.addToClassPath(remappedJar)` + 反射调用 Knot 的 `addUrlFwd(URL)`，让游戏类加载器（Knot）能加载重映射后的类。
-3. Fabric `main` 入口 `Fabric1211Mod.onInitialize()`：打印服务的 legacy 模组数；若重映射 jar 里有 `META-INF/legacyconnector/probe.txt`
-   （每行 `类名#无参静态方法`，自测用），反射调用并打印返回值。
+3. Fabric `main` 入口 `Fabric1211Mod.onInitialize()`：
+   - `Fabric1211ForgeLifecycle.run(...)`：扫服务过的 legacy jar，找带 `@Mod`（`net/minecraftforge/fml/common/Mod`）的类，无参构造实例，
+     按 Forge 顺序调用 `@Mod.EventHandler` 方法：`FMLPreInitializationEvent` → `FMLInitializationEvent` → `FMLPostInitializationEvent`
+     （事件对象与 `ModMetadata` 由本模组里的 Forge 1.12.2 最小 shim 提供）；
+   - 若重映射 jar 里有 `META-INF/legacyconnector/probe.txt`（每行 `类名#无参静态方法`，自测用），反射调用并打印返回值。
+
+### Forge 1.12.2 最小 shim（`fabric-1.21.1/src/main/java/net/minecraftforge/fml/common/...`）
+
+| 类 | 内容 |
+|---|---|
+| `Mod` | `@Mod(modid, name, version, mcversion, ...)` + 嵌套 `@Mod.EventHandler`、`@Mod.InstanceFactory` |
+| `ModMetadata` | `modId` / `name` / `version` / `description` 的 getter/setter |
+| `event.FMLStateEvent` | 基类，`getModMetadata()` |
+| `event.FMLPreInitializationEvent` | `getSuggestedConfigurationFile()`（`<gameDir>/config/<modid>.cfg`） |
+| `event.FMLInitializationEvent` / `event.FMLPostInitializationEvent` | 生命周期事件 |
 
 ## 实跑验证（真实 Fabric 1.21.1 服务端）
 
@@ -33,6 +46,7 @@ Minecraft **1.21.1** 的 **Fabric** 模组形态：把加载期翻译层（单�
 |---|---|---|---|---|
 | `legacy-demo-block-1.20.1.jar` | 1.20.1 | `net/minecraft/world/level/block/Block` | 规范名不变 → intermediary | `net.minecraft.class_2248` |
 | `legacy-demo-context-1.15.2.jar` | 1.15.2 | `net/minecraft/world/item/UseOnContext` | 改名 `world/item/context/UseOnContext` → intermediary | `net.minecraft.class_1838` |
+| `legacy-demo-forge-1.12.2.jar` | 1.12.2 | `@Mod` + 3 个 `@Mod.EventHandler`（preInit/init/postInit） | 类名不动（无规则行）；`@Mod` 走 Forge 生命周期 | `modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg` |
 
 2026-12-26 实测日志（节选）：
 
@@ -49,6 +63,8 @@ Loading 5 mods:
 [legacyconnector-fabric] game init: 2 legacy mod(s) served by the translation layer
 [legacyconnector-fabric] probe demo.LegacyProbe#blockClassName -> net.minecraft.class_2248
 [legacyconnector-fabric] probe demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838
+[legacyconnector-fabric] forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)
+[legacyconnector-fabric] probe demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg
 [Server thread/INFO]: Done (1.308s)! For help, type "help"
 ```
 
@@ -82,15 +98,18 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric-1.21.1/smoke_server.py   # 真实
 | `.../fabric/Fabric1211Names.java` | 读 jar 内 `legacyconnector/fabric/1.21.1-intermediary.tsv`（8,262 个类） |
 | `.../fabric/Fabric1211LegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射、挂 Knot 类加载器 |
 | `.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符），无 ASM 依赖 |
-| `.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务结果、跑 probe 自测 |
+| `.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
+| `.../fabric/Fabric1211ForgeLifecycle.java` | 找 `@Mod` 类 → 实例化 → 按 preInit/init/postInit 调 `@Mod.EventHandler` |
+| `net/minecraftforge/fml/common/{Mod,ModMetadata}.java`、`event/FML*.java` | Forge 1.12.2 最小 shim（注解、元数据、三个生命周期事件） |
 | `.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
 | `tools/fabric-1.21.1/build_fabric.py` | 构建脚本（含演示 legacy mod jar 生成） |
 | `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 服务端冒烟测试 |
 
 ## 这一版的边界（实话）
 
-- **只翻译类名**：方法/字段名（SRG / MCP 成员名）还没接；**Forge API（`net.minecraftforge.*`、`cpw.mods.fml.*`）没有 Fabric 端 shim**，注册表 / 事件 / 网络也没桥接。
-  所以现在能把旧版本 mod 的类改写成 intermediary 名并加载进游戏，但一个完整的 1.12.2 Forge 模组还不能在 Fabric 上正常运行。
+- **只翻译类名**：方法/字段名（SRG / MCP 成员名）还没接。
+- **Forge API 只有最小生命周期 shim**：`@Mod`、`@Mod.EventHandler`、`ModMetadata`、三个生命周期事件类；事件总线（`MinecraftForge.EVENT_BUS`/`FMLCommonHandler`）、`@SidedProxy`、`@SubscribeEvent`、注册表（`GameRegistry`/`ForgeRegistries`）、网络（`SimpleNetworkWrapper`）、`cpw.mods.fml.*` 等都还没有 Fabric 端 shim。
+- **1.12.2 的 MC 类名目前还没有连到 1.13.2+**（规则表 1.12.2 → 1.13.2 边界别名缺失），所以 1.12.2 模组里对 `net/minecraft/block/Block` 这类名字的引用目前保持原名（等别名表回填）。
 - **只含 legacy 时代别名的类**（如 1.6.4 `net/minecraft/util/Icon` → 规范名 `net/minecraft/util/IIcon`）在 Fabric 绑定里保持规范名不变，不猜 intermediary 名。
 - **规则表的断点**原样保留：如 1.12.2 `net/minecraft/block/Block` 在单一规则里还没有连到 1.13.2+ 的 `net/minecraft/world/level/block/Block`，
   Fabric 绑定输出仍是 `net/minecraft/block/Block`（等别名表回填）。

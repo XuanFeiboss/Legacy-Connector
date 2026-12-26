@@ -317,6 +317,84 @@ DEMOS = [
         },
         "probe": "demo.old.OldContextProbe#contextClassName",
     },
+    {
+        # 1.12.2 Forge-style mod: @Mod + @Mod.EventHandler(preInit/init/postInit) against the Fabric host's Forge shims
+        "jar": "legacy-demo-forge-1.12.2.jar",
+        "modid": "forgedemo",
+        "name": "Legacy Forge Demo",
+        "mcversion": "1.12.2",
+        "stubs": {
+            "net/minecraftforge/fml/common/Mod.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "import java.lang.annotation.*;\n"
+                "@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE)\n"
+                "public @interface Mod {\n"
+                "    String modid();\n"
+                "    String name() default \"\";\n"
+                "    String version() default \"1.0\";\n"
+                "    String mcversion() default \"\";\n"
+                "    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.METHOD) @interface EventHandler {}\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/ModMetadata.java": (
+                "package net.minecraftforge.fml.common;\n"
+                "public class ModMetadata {\n"
+                "    public String getModId() { return \"\"; }\n"
+                "    public String getName() { return \"\"; }\n"
+                "    public String getVersion() { return \"\"; }\n"
+                "}\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLStateEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "import net.minecraftforge.fml.common.ModMetadata;\n"
+                "public abstract class FMLStateEvent { public ModMetadata getModMetadata() { return null; } }\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLPreInitializationEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "import java.io.File;\n"
+                "public class FMLPreInitializationEvent extends FMLStateEvent { public File getSuggestedConfigurationFile() { return null; } }\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLInitializationEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "public class FMLInitializationEvent extends FMLStateEvent {}\n"
+            ),
+            "net/minecraftforge/fml/common/event/FMLPostInitializationEvent.java": (
+                "package net.minecraftforge.fml.common.event;\n"
+                "public class FMLPostInitializationEvent extends FMLStateEvent {}\n"
+            ),
+        },
+        "sources": {
+            "demo/forgedemo/LegacyForgeDemo.java": (
+                "package demo.forgedemo;\n"
+                "import net.minecraftforge.fml.common.Mod;\n"
+                "import net.minecraftforge.fml.common.ModMetadata;\n"
+                "import net.minecraftforge.fml.common.event.FMLInitializationEvent;\n"
+                "import net.minecraftforge.fml.common.event.FMLPostInitializationEvent;\n"
+                "import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;\n"
+                "@Mod(modid = \"forgedemo\", name = \"Legacy Forge Demo\", version = \"1.2\", mcversion = \"1.12.2\")\n"
+                "public class LegacyForgeDemo {\n"
+                "    private static final StringBuilder LOG = new StringBuilder();\n"
+                "    private static String modId = \"?\";\n"
+                "    private static String configName = \"?\";\n"
+                "    @Mod.EventHandler\n"
+                "    public void preInit(FMLPreInitializationEvent event) {\n"
+                "        ModMetadata meta = event.getModMetadata();\n"
+                "        modId = meta.getModId();\n"
+                "        configName = event.getSuggestedConfigurationFile().getName();\n"
+                "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
+                "    }\n"
+                "    @Mod.EventHandler\n"
+                "    public void init(FMLInitializationEvent event) { LOG.append(\">init\"); }\n"
+                "    @Mod.EventHandler\n"
+                "    public void postInit(FMLPostInitializationEvent event) { LOG.append(\">postInit\"); }\n"
+                "    public static String report() {\n"
+                "        return \"modid=\" + modId + \" lifecycle=\" + LOG + \" config=\" + configName;\n"
+                "    }\n"
+                "}\n"
+            )
+        },
+        "probe": "demo.forgedemo.LegacyForgeDemo#report",
+    },
 ]
 
 
@@ -343,9 +421,10 @@ def build_demo_mod(demo: dict, work: Path, out_dir: Path) -> None:
     with zipfile.ZipFile(jar_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("mcmod.info", json.dumps(info))
         z.writestr("META-INF/legacyconnector/probe.txt", demo["probe"] + "\n")
+        stub_classes = {rel[:-len(".java")] for rel in demo["stubs"]}
         for path in sorted(p for p in classes.rglob("*.class") if p.is_file()):
             rel = path.relative_to(classes).as_posix()
-            if rel.startswith("net/minecraft/"):
+            if any(rel == stub + ".class" or rel.startswith(stub + "$") for stub in stub_classes):
                 continue  # the stub was only there so javac had a type to compile against
             z.write(path, rel)
     print("demo legacy mod:", jar_path.relative_to(out_dir.parents[1]), f"({jar_path.stat().st_size} bytes)")

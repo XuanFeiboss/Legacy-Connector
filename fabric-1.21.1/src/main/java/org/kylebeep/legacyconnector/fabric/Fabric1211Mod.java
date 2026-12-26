@@ -6,18 +6,22 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * Fabric {@code main} entrypoint: logs what the translation pipeline served at preLaunch, then runs the
- * optional self-test probes of the served legacy jars (resource {@code META-INF/legacyconnector/probe.txt}
- * in the legacy jar: one {@code fully.qualified.ClassName#staticNoArgMethod} per line; the method's return
- * value is printed).
+ * Fabric {@code main} entrypoint: logs what the translation pipeline served at preLaunch, starts the
+ * {@code @Mod} classes of the served legacy jars through the minimal Forge lifecycle (preInit > init >
+ * postInit), then runs the optional self-test probes of the served legacy jars (resource
+ * {@code META-INF/legacyconnector/probe.txt} in the legacy jar: one
+ * {@code fully.qualified.ClassName#staticNoArgMethod} per line; the method's return value is printed).
  */
 public final class Fabric1211Mod implements ModInitializer {
     @Override
     public void onInitialize() {
         List<Fabric1211LegacyMods.Served> served = Fabric1211LegacyMods.served();
         Fabric1211LegacyMods.log("game init: " + served.size() + " legacy mod(s) served by the translation layer");
+        int started = Fabric1211ForgeLifecycle.run(FabricLoader.getInstance().getGameDir(), served);
+        Fabric1211LegacyMods.log("forge lifecycle: " + started + " mod(s) started");
         for (Fabric1211LegacyMods.Served item : served) runProbes(item);
     }
 

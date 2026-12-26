@@ -120,7 +120,10 @@ Fabric Loader → preLaunch 入口 Fabric1211PreLaunch.onPreLaunch()
                   ClassFileRemapper：常量池类引用 / 描述符 走 layer.translate(mcversion, 类名)
                   写 .legacyconnector-fabric/remapped/<jar>-<mcversion>-remapped.jar
                   FabricLauncher.addToClassPath(jar) + Knot.addUrlFwd(url) → 挂上游戏类加载器
-Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打印服务结果；跑 probe.txt 自测
+Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打印服务结果
+             → Fabric1211ForgeLifecycle.run(gameDir, served)         ← 找 @Mod 类：无参构造 → @Mod.EventHandler(preInit>init>postInit)
+                                                                        （事件对象/ModMetadata：net.minecraftforge.fml.common 最小 shim）
+             → probe.txt 自测
 ```
 
 | 文件 | 职责 |
@@ -131,7 +134,9 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Names.java` | 读 `legacyconnector/fabric/1.21.1-intermediary.tsv`（8,262 个类） |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211LegacyMods.java` | legacy Forge 模组发现（`mcmod.info` 的 `mcversion`）、重映射 jar、挂 Knot 类加载器 |
 | `fabric-1.21.1/src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写：`CONSTANT_Class` 名、`NameAndType`/`MethodType` 描述符；无 ASM |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务的 legacy 模组、跑 `META-INF/legacyconnector/probe.txt` 自测行 |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务的 legacy 模组、跑 Forge 生命周期、跑 `META-INF/legacyconnector/probe.txt` 自测行 |
+| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211ForgeLifecycle.java` | 找服务过的 legacy jar 里的 `@Mod` 类：无参构造实例，按 Forge 顺序调 `@Mod.EventHandler`（preInit / init / postInit） |
+| `fabric-1.21.1/src/main/java/net/minecraftforge/fml/common/Mod.java`、`ModMetadata.java`、`event/FML*.java` | Forge 1.12.2 最小 shim：`@Mod`（含 `@EventHandler`）、`ModMetadata`、三个生命周期事件 |
 | `fabric-1.21.1/src/main/java/.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
 | `tools/fabric-1.21.1/build_fabric.py` | 下载 → 生成 Mojang→intermediary 表 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 1.21.1 服务端冒烟测试（官方服务端安装器 + 离线平坦世界） |
@@ -161,7 +166,8 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
     `served legacydemocontext ... 1/1 classes remapped [on Knot classpath]`，探针
     `demo.old.OldContextProbe#contextClassName -> net.minecraft.class_1838`；
   - 服务端 `Done (1.308s)!`；重映射后常量池 `#7 = Class #22 // net/minecraft/class_2248`、`ldc #7`。
-  注意：只翻译类名；成员名（SRG/MCP）、Forge API shim、注册表/事件/网络桥尚未接，所以完整 1.12.2 Forge 模组还不能在 Fabric 上跑。
+  - 1.12.2 Forge 风格演示（`@Mod(modid="forgedemo", mcversion="1.12.2")` + 3 个 `@Mod.EventHandler`）→ `forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)`，探针 `demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg`。
+  注意：成员名（SRG/MCP）未接；Forge API 只有最小生命周期 shim（无事件总线 / 注册表 / 网络 / sided proxy）；1.12.2 → 1.13.2 类名别名边界仍缺，所以完整 1.12.2 Forge 模组还不能在 Fabric 上跑。
 - **没做**：`tools/dev/gate.sh` 仍跑不了（4 GiB 云主机在 NeoForm `decompile` 整机重启，见 ROADMAP Phase 0），
   所以整模块 `compileJava` 与 `LegacyModLocator` 那一行没有过 Gradle 编译；但那一行只是调用本包 `load()`，
   本包只用 `LegacyVersion` + JDK，已独立编译验证。
