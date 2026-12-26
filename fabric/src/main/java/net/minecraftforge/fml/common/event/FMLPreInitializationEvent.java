@@ -26,4 +26,9 @@ public class FMLPreInitializationEvent extends FMLStateEvent {
     public File getSourceFile() {
         return sourceFile;
     }
+
+    /** The {@code config} directory (parent of {@link #getSuggestedConfigurationFile()}), as Forge 1.12.2 exposes it. */
+    public File getModConfigurationDirectory() {
+        return suggestedConfigurationFile == null ? null : suggestedConfigurationFile.getParentFile();
+    }
 }

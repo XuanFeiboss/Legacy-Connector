@@ -100,6 +100,8 @@ RULE_TABLES = [
 # Member-level tables (read by FabricHostMembers, not ClassRuleSources).
 MEMBER_TABLES = [
     "forward/1.12.2/srg-canonical.tsv",
+    "forward/1.12.2/srg-canonical-extra.tsv",
+    "fabric/host-supers.tsv",
 ]
 
 # Resources generated per host into generated-resources/legacyconnector/fabric/.

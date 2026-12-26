@@ -166,16 +166,22 @@ def canonical_1_21_1_by_intermediary(client_1211: Path, yarn_1211_jar: Path) -> 
             field_rows.setdefault((cur, p[3]), []).append((p[2], classes[cur], p[4]))
 
     # Mojang 1.21.1 client.txt: obf owner|name|obfDesc -> (kind, mojangOwner, mojangName, mojangDesc)
+    # Two passes: collect every class name first, because a member line's descriptor may name a class
+    # declared later in the file. A single streaming pass left those descriptors in Mojang notation, so
+    # they missed the obfuscated Yarn key and the SRG id fell back to its stale 1.14.4 name.
     mojang_classes: dict[str, str] = {}   # Mojang dotted class -> obf slash class
     obf_members: dict[str, tuple[str, str, str, str]] = {}
     current: str | None = None
-    for line in open(client_1211, encoding="utf-8"):
-        if line.startswith("#") or not line.strip():
-            continue
+    client_lines = [line for line in Path(client_1211).read_text(encoding="utf-8").splitlines()
+                    if not line.startswith("#") and line.strip()]
+    for line in client_lines:
+        m = CLASS.match(line)
+        if m:
+            mojang_classes[m.group(1)] = m.group(2).replace(".", "/")
+    for line in client_lines:
         m = CLASS.match(line)
         if m:
             current = m.group(1)
-            mojang_classes[current] = m.group(2).replace(".", "/")
             continue
         if current is None or current not in mojang_classes:
             continue

@@ -7,8 +7,10 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -877,6 +879,99 @@ public final class ClassFileRemapper {
         int index = count + appended.size();
         appended.add(new int[]{nameIdx, descIdx});
         return index;
+    }
+
+    /**
+     * Internal name of the superclass {@code classBytes} extends, as written in the source class (e.g.
+     * {@code net/minecraft/entity/ai/EntityLookHelper} for a 1.12.2 mod class), or null for
+     * {@code java/lang/Object} / unreadable input. Used to resolve members the class inherits from a
+     * Minecraft superclass but references through its own name.
+     */
+    public static String superName(byte[] classBytes) {
+        try {
+            PoolView pool = PoolView.read(classBytes, true);
+            if (pool == null || pool.tail.length < 8) return null;
+            int idx = u2(pool.tail, 4);
+            if (idx <= 0 || idx >= pool.count) return null;
+            return pool.utf8[pool.className[idx]];
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Names of the methods (and constructors) {@code classBytes} itself declares; empty for unreadable input. */
+    public static Set<String> declaredMethodNames(byte[] classBytes) {
+        Set<String> names = new HashSet<>();
+        PoolView pool = PoolView.read(classBytes, false);
+        if (pool == null || pool.tail.length < 10) return names;
+        byte[] tail = pool.tail;
+        int p = 8 + 2 * u2(tail, 6);
+        p = skipFieldsOnly(tail, p);
+        if (p < 0 || p + 2 > tail.length) return names;
+        int methods = u2(tail, p);
+        p += 2;
+        for (int m = 0; m < methods; m++) {
+            if (p + 8 > tail.length) return names;
+            int nameIdx = u2(tail, p + 2);
+            if (nameIdx > 0 && nameIdx < pool.count) names.add(pool.utf8[nameIdx]);
+            int attributes = u2(tail, p + 6);
+            p += 8;
+            for (int k = 0; k < attributes; k++) {
+                if (p + 6 > tail.length) return names;
+                long length = u4(tail, p + 2);
+                if (length > tail.length - p - 6) return names;
+                p += 6 + (int) length;
+            }
+        }
+        return names;
+    }
+
+    /** Constant-pool view (Utf8 strings + CONSTANT_Class name indexes + the post-pool tail) of a class file. */
+    private static final class PoolView {
+        final int count;
+        final String[] utf8;
+        final int[] className;
+        final byte[] tail;
+
+        private PoolView(int count, String[] utf8, int[] className, byte[] tail) {
+            this.count = count;
+            this.utf8 = utf8;
+            this.className = className;
+            this.tail = tail;
+        }
+
+        static PoolView read(byte[] classBytes, boolean classesOnly) {
+            try {
+                DataInputStream in = new DataInputStream(new ByteArrayInputStream(classBytes));
+                if (in.readInt() != 0xCAFEBABE) return null;
+                in.readUnsignedShort();
+                in.readUnsignedShort();
+                int count = in.readUnsignedShort();
+                String[] utf8 = new String[count];
+                int[] className = new int[count];
+                for (int i = 1; i < count; i++) {
+                    int tag = in.readUnsignedByte();
+                    switch (tag) {
+                        case 1 -> utf8[i] = in.readUTF();
+                        case 3, 4 -> in.skipBytes(4);
+                        case 5, 6 -> {
+                            in.skipBytes(8);
+                            i++;
+                        }
+                        case 7 -> className[i] = in.readUnsignedShort();
+                        case 8, 16, 19, 20 -> in.skipBytes(2);
+                        case 9, 10, 11, 12, 17, 18 -> in.skipBytes(4);
+                        case 15 -> in.skipBytes(3);
+                        default -> {
+                            return null;
+                        }
+                    }
+                }
+                return new PoolView(count, utf8, className, in.readAllBytes());
+            } catch (IOException e) {
+                return null;
+            }
+        }
     }
 
     /**

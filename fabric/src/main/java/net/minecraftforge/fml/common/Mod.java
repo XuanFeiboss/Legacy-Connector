@@ -8,8 +8,9 @@ import java.lang.annotation.Target;
 /**
  * Forge 1.12.2 {@code @Mod} shim of the Fabric host: legacy Forge mod classes keep their annotation
  * reference ({@code net/minecraftforge/fml/common/Mod}) and the lifecycle finds them by it.
- * Only the elements the host reads (modid, name, version, mcversion) plus the nested annotations used
- * on handler methods are provided.
+ * The full Forge 1.12.2 annotation surface is declared (modid, name, version, mcversion, accepted versions,
+ * dependencies, canBeDeactivated, ...) so annotation readers of real mods find every element; the host reads
+ * modid, name, version, mcversion plus the nested annotations used on handler methods, instance and proxy fields.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
@@ -23,6 +24,22 @@ public @interface Mod {
     String mcversion() default "";
 
     String acceptableRemoteVersions() default "";
+
+    /** Versions range the mod accepts in mcmod.info terms, e.g. {@code "[1.12]"}; read by mod listings only. */
+    String acceptedMinecraftVersions() default "";
+
+    String certificateFingerprint() default "";
+
+    String updateJSON() default "";
+
+    String guiFactory() default "";
+
+    String dependencies() default "";
+
+    String customProperties() default "";
+
+    /** Forge 1.12.2 element: the mod may be disabled from the mod list; the host records it (FMLModDisabledEvent is delivered if disabled). */
+    boolean canBeDeactivated() default false;
 
     boolean clientSideOnly() default false;
 

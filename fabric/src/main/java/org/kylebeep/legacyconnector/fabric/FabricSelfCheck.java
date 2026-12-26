@@ -64,6 +64,42 @@ public final class FabricSelfCheck {
                 "(Lnet/minecraft/tileentity/TileEntity;)V", "method_12216"); // addBlockEntity -> addAndRegisterBlockEntity
         checkMember(members, failures, "1.12.2", "net/minecraft/stats/StatList", "field_188097_g",
                 "Lnet/minecraft/util/ResourceLocation;", "field_15417"); // PLAY_ONE_MINUTE -> PLAY_TIME
+        // inherited members: 1.12.2 bytecode names them through the subclass it knows, the host table keys
+        // them on the declaring owner, so the canonical superclass / interface chain is searched
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/EntityLiving", "func_70047_e",
+                "()F", "method_5751"); // Mob.getEyeHeight -> declared on Entity
+        checkMember(members, failures, "1.12.2", "net/minecraft/world/World", "func_175625_s",
+                "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/tileentity/TileEntity;", "method_8321"); // World.getTileEntity -> BlockGetter.getBlockEntity
+        checkMember(members, failures, "1.12.2", "net/minecraft/world/World", "func_180495_p",
+                "(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/block/state/IBlockState;", "method_8320"); // World.getBlockState -> BlockGetter.getBlockState
+        checkMember(members, failures, "1.12.2", "net/minecraft/block/state/IBlockState", "func_177230_c",
+                "()Lnet/minecraft/block/Block;", "method_26204"); // IBlockState.getBlock -> BlockBehaviour$BlockStateBase.getBlock
+        // real-mod rows: srg-canonical-extra.tsv (Mob AI getters, GoalSelector/WrappedGoal fields, ItemStack damage)
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/EntityLiving", "func_70671_ap",
+                "()Lnet/minecraft/entity/ai/EntityLookHelper;", "method_5988"); // getLookControl
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/EntityLiving", "func_70661_as",
+                "()Lnet/minecraft/pathfinding/PathNavigate;", "method_5942"); // getNavigation
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/ai/EntityAITasks", "field_75782_a",
+                "Ljava/util/Set;", "field_6461"); // availableGoals
+        checkMember(members, failures, "1.12.2", "net/minecraft/entity/ai/EntityAITasks$EntityAITaskEntry", "field_75733_a",
+                "Lnet/minecraft/entity/ai/EntityAIBase;", "field_18416"); // WrappedGoal.goal
+        checkMember(members, failures, "1.12.2", "net/minecraft/item/ItemStack", "func_77964_b", "(I)V", "method_7974"); // setDamageValue
+        // members a mod class inherits from its Minecraft superclass but references through its own name
+        String inherited = members.remapInheritedMember("1.12.2", "net/minecraft/entity/ai/EntityLookHelper",
+                "field_75659_a", "Lnet/minecraft/entity/EntityLiving;");
+        if (!"field_6361".equals(inherited)) {
+            failures.add(new String[] {"inherited EntityLookHelper#field_75659_a", "field_6361", String.valueOf(inherited)});
+        }
+        // a superclass method an override candidate would answer to (tick), and a non-Minecraft superclass (null)
+        String superMethod = members.remapInheritedMember("1.12.2", "net/minecraft/entity/ai/EntityLookHelper",
+                "func_75649_a", "()V");
+        if (!"method_6231".equals(superMethod)) {
+            failures.add(new String[] {"inherited EntityLookHelper#func_75649_a", "method_6231", String.valueOf(superMethod)});
+        }
+        String nonMinecraft = members.remapInheritedMember("1.12.2", "java/lang/Object", "func_75649_a", "()V");
+        if (nonMinecraft != null) {
+            failures.add(new String[] {"non-Minecraft superclass", "null", nonMinecraft});
+        }
 
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
@@ -71,7 +107,7 @@ public final class FabricSelfCheck {
             }
             System.exit(1);
         }
-        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 9 members)");
+        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 16 members)");
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {

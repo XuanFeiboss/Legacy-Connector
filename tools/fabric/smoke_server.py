@@ -21,7 +21,15 @@ Notes
     stripped from the child environment.
   - Java's default truststore may not trust the network here; /etc/ssl/certs/java/cacerts is used when present.
 
-Usage: python3 tools/fabric/smoke_server.py [--mc 1.21.11]   (default: 1.21.1)
+Real 1.12.2 mods: --extra-jar PATH copies a (downloaded) third-party legacy Forge jar into mods/ next to
+the demo jars, and --expect TEXT adds a log substring to check (repeat both as needed); the jars are not
+part of this repository. Example (AI Improvements 1.12.2 from Modrinth):
+  python3 tools/fabric/smoke_server.py --mc 1.21.1 \
+      --extra-jar /tmp/realmods/ai-improvements.jar \
+      --expect "[legacyconnector-fabric] served AI-Improvements (ai-improvements.jar, mcversion 1.12.2):"
+
+Usage: python3 tools/fabric/smoke_server.py [--mc 1.21.11] [--extra-jar PATH]... [--expect TEXT]...
+       (default: 1.21.1)
 """
 from __future__ import annotations
 
@@ -79,7 +87,17 @@ def java_tool(name: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mc", default="1.21.1", help="Minecraft host version to smoke test (default: 1.21.1)")
+    ap.add_argument("--extra-jar", action="append", default=[], metavar="PATH",
+                    help="legacy Forge jar to copy into mods/ alongside the demo jars (repeatable; not from this repo)")
+    ap.add_argument("--expect", action="append", default=[], metavar="TEXT",
+                    help="additional log substring the run must contain (repeatable)")
+    ap.add_argument("--expect-file", action="append", default=[], metavar="PATH",
+                    help="file (relative to the test server directory) the run must have written, non-empty (repeatable)")
     args = ap.parse_args()
+    extra_jars = [Path(p).resolve() for p in args.extra_jar]
+    for jar in extra_jars:
+        if not jar.is_file():
+            sys.exit(f"error: --extra-jar {jar} does not exist")
     mc: str = args.mc
     repo = Path(__file__).resolve().parents[2]
     launcher_url = f"https://meta.fabricmc.net/v2/versions/loader/{mc}/{LOADER_VERSION}/{INSTALLER_VERSION}/server/jar"
@@ -101,6 +119,8 @@ def main() -> int:
     shutil.copyfile(mod_jar, mods / mod_jar.name)
     for d in DEMOS:
         shutil.copyfile(demo_dir / d, mods / d)
+    for jar in extra_jars:
+        shutil.copyfile(jar, mods / jar.name)
     (server / "eula.txt").write_text("eula=true\n", encoding="utf-8")
     (server / "server.properties").write_text(
         "online-mode=false\nlevel-type=minecraft\\:flat\nview-distance=4\nsimulation-distance=4\n"
@@ -134,11 +154,17 @@ def main() -> int:
                 proc.kill()
             # re-read after the stop: JVM shutdown hooks (the Forge serverStopping stage) log during termination
             text = log.read_text(encoding="utf-8", errors="replace")
-    expected = list(EXPECT)
+    expected = list(EXPECT) + list(args.expect)
     expected.insert(1, f"host Fabric {mc} (intermediary)")
     missing = [line for line in expected if line not in text]
     for line in expected:
         print(("ok   " if line not in missing else "MISS ") + line)
+    for rel in args.expect_file:
+        written = server / rel
+        ok = written.is_file() and written.stat().st_size > 0
+        print(("ok   file " if ok else "MISS file ") + rel)
+        if not ok:
+            missing.append(rel)
     if missing:
         print("smoke test FAILED; see", log)
         return 1

@@ -27,9 +27,11 @@ Minecraft **Fabric** 模组形态：把加载期翻译层（单一类规则）�
 | jar 内资源 | 内容 | 1.21.1 宿主 | 1.21.11 宿主 |
 |---|---|---|---|
 | `legacyconnector/fabric/host-intermediary.tsv` | canonical 类名 → 宿主 intermediary 类名 | 8,262 行（全保留） | 7,710 行（丢 552 个 1.21.11 已不存在的类） |
-| `legacyconnector/fabric/host-intermediary-members.tsv` | canonical `owner\|name\|desc` → 宿主 intermediary 成员名 | 62,538 行（全保留） | 53,382 行（2,404 条 owner 类已删、6,752 条成员消失/改形） |
+| `legacyconnector/fabric/host-intermediary-members.tsv` | canonical `owner\|name\|desc` → 宿主 intermediary 成员名 | 84,487 行（全保留） | 70,131 行（3,223 条 owner 类已删、11,133 条成员消失/改形） |
 | `legacyconnector/fabric/host.txt` | 宿主 MC 版本（日志/自检读它） | `1.21.1` | `1.21.11` |
-| `legacyconnector/forward/1.12.2/srg-canonical.tsv`（提交在 `loader/.../resources`） | SRG id → **canonical 1.21.1** Mojang 成员名（含 `srg@canonicalOwner` 消歧行） | 35,290 行 | 同左（再经宿主成员表过滤） |
+| `legacyconnector/fabric/host-supers.tsv`（提交在 `loader/.../resources`） | canonical 1.21.1 类 → 直接超类 + 接口（继承成员回溯用） | 6,143 类 | 同左（按宿主成员表命中） |
+| `legacyconnector/forward/1.12.2/srg-canonical.tsv`（提交在 `loader/.../resources`） | SRG id → **canonical 1.21.1** Mojang 成员名（含 `srg@canonicalOwner` 消歧行） | 40,387 行 | 同左（再经宿主成员表过滤） |
+| `legacyconnector/forward/1.12.2/srg-canonical-extra.tsv`（提交） | 真实 1.12.2 模组探针发现的少量手工补行（覆盖/补充生成行） | 6 行 | 同左 |
 
 `srg-canonical.tsv` 由 `tools/compat/srg_canonical.py` 生成（输入：MCPConfig 1.16.5 + intermediary-1.16.5-v2、MCPConfig 1.14.4 + intermediary-1.14.4-v2、Mojang 1.21.1 `client.txt`、Yarn 1.21.1 mergedv2、旧 `srg-mojang.tsv` 回退）：
 
@@ -41,11 +43,15 @@ SRG id ──1.16.5 joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2
                                               canonical 1.21.1 owner|name|descriptor（取 name 列）
 ```
 
-- 35,290 行里 21,640 个 SRG id 由双路线解析到 canonical 1.21.1 名（相对 1.14.4 路线多 6,126 个 id、811 个真实改名，
-  如 `func_70093_af isSneaking→isShiftKeyDown`、`func_77639_j getMaxStackSize→getDefaultMaxStackSize`、
-  `func_70685_l canSee→hasLineOfSight`、`field_150349_c GRASS→SHORT_GRASS`）；其余 13,341 行沿用 `srg-mojang.tsv` 的 1.14.4 名。
-- 一个 SRG id 是全局键（按 obf 名 + 描述符分配），可能同时指多个类的成员：这类 id 写出 `id@canonicalOwner` 消歧行（92 个冲突 id），
+- 40,387 行里 28,384 个 SRG id 由双路线解析到 canonical 1.21.1 名（848 个相对 1.14.4 是真改名，如
+  `func_70093_af isSneaking→isShiftKeyDown`、`func_77639_j getMaxStackSize→getDefaultMaxStackSize`、
+  `func_70685_l canSee→hasLineOfSight`、`field_150349_c GRASS→SHORT_GRASS`）；其余 11,201 行沿用 `srg-mojang.tsv` 的 1.14.4 名（多为 1.17+ 已删/改形的成员）。
+- 一个 SRG id 是全局键（按 obf 名 + 描述符分配），可能同时指多个类的成员：这类 id 写出 `id@canonicalOwner` 消歧行（144 个冲突 id），
   bare 行优先保留 1.14.4 旧名；同一 owner 内仍歧义的（如 `field_77170_d` = `LevelSettings.hardcore`/`allowCommands`）只留 bare 行。
+- **第五轮修了两个生成器的单趟解析丢行**：`mojang_intermediary.py` 与 `srg_canonical.py` 解析 Mojang `client.txt` 时一边读类声明一边解析成员，
+  描述符里引用了**文件后面才声明的类**（例如 Mob 顶部的 `lookControl` 字段在 LookControl 类声明之前）就退化成 Mojang 点名，
+  对不上 Yarn tiny 的 obf 键被静默丢掉。改成两趟（先收齐类名表再解析成员）后 canonical 成员表 62,538 → **84,487** 行
+  （Yarn 方法 46,811 条里命中 46,776 = 99.9%，字段 37,711 条全中），`srg-canonical.tsv` 35,290 → **40,387** 行。
 
 过滤规则（`tools/fabric/build_fabric.py`）：
 1. 先建 canonical 表（Mojang 1.21.1 `client.txt` + Yarn 1.21.1 mergedv2）：类 8,262、成员 62,538。
@@ -62,11 +68,17 @@ SRG id ──1.16.5 joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2
 1. `FabricTranslationLayer.load()`：建 `TranslationLayer`（规则 + Fabric 宿主绑定）。
 2. `FabricLegacyMods.serveAll(gameDir, layer)`：
    - **发现**：扫 `mods/` 下的 jar，有 `mcmod.info` 且没有 `fabric.mod.json` 的算 legacy Forge 模组，从 `mcmod.info` 读 `mcversion`（如 `1.12.2`、`1.15.2`、`1.20.1`）；版本不在单一规则版本序（`RuleVersions`）里的跳过并打日志。
+     `mcversion` 只写小版本线的（`"1.12"`、`"1.8"`、`"1.16"`，如 AI Improvements 的 mcmod.info）由 `normalizeMcVersion` 归一到该线在版本序里最新的发行版（`1.12` → `1.12.2`、`1.8` → `1.8.9`、`1.16` → `1.16.5`）。
    - **重映射**：`ClassFileRemapper`（纯 Java、无 ASM）改写每个 `.class` 的常量池：
      - 类：`CONSTANT_Class` 名字、`CONSTANT_NameAndType` / `CONSTANT_MethodType` 描述符全部走 `layer.translate(mcversion, 类名)`；类自己的 `this_class` 不动；
      - 成员：`Fieldref` / `Methodref` / `InterfaceMethodref` 的 owner 先规范成 canonical，`FabricHostMembers.remapMember(mcversion, owner, name, desc)` 查
        `SRG 名 → canonical 1.21.1 Mojang 名`（`func_*`/`field_*`，冲突 id 用 `id@canonicalOwner` 行）→ `canonical owner|canonical 名|canonical desc` → 宿主 intermediary 成员名；
        命中时**按引用复制**一个 `NameAndType`（不原地改共享项）。`InvokeDynamic` 与 `Signature` 不改。
+       **继承成员回溯**：1.12.2 字节码常把继承成员写在子类 owner 上（`EntityLiving.field_70714_bg`、`World.getBlockEntity`、`IBlockState.getBlock`），而宿主表键在声明类上；
+       直接查不到时沿 `host-supers.tsv` 的 canonical 超类/接口链 BFS 查（`Mob → LivingEntity → Entity`、`Level → LevelAccessor → BlockGetter`、`BlockState → BlockBehaviour$BlockStateBase`）。
+       **自身类 owner 的继承成员**：模组类继承 MC 类并用自己的名字引用受保护成员（`FixedEntityLookHelper.field_75659_a` = `EntityLookHelper.entity`）时，
+       `FabricLegacyMods.memberMapperFor` 用 `ClassFileRemapper.superName` 拿到源超类，交给 `FabricHostMembers.remapInheritedMember` 按超类的 canonical 链解析；
+       该类自己声明的方法（`declaredMethodNames`）保持原名（覆写重命名尚未做，见边界）。
      - **自身描述符**：类自己的 `field_info` / `method_info` 的 `descriptor_index` 也改（它不在 `NameAndType` 里，早先漏改会让 remapped 类签名仍写着 `Lnet/minecraft/util/ResourceLocation;` → `NoClassDefFoundError`）；做法是把新描述符追加成 `CONSTANT_Utf8` 并就地改 `descriptor_index`。
      - **构造器 → 静态工厂重定向**（`ConstructorRedirect`）：1.21 的 `ResourceLocation` 构造器是 `private`（`(String,String)` / `(String)` 都算），直接 `new` 会 `IllegalAccessError`；重映射器把
        `new X; dup; args; invokespecial X.<init>` 改成 `nop nop nop; nop; args; invokestatic 工厂`（字节长度不变，分支偏移 / 行号 / 异常表都不变），
@@ -92,13 +104,14 @@ SRG id ──1.16.5 joined.tsrg──▶ obf 成员 ──intermediary-1.16.5-v2
 
 | 类 | 内容 |
 |---|---|
-| `fml/common/Mod` | `@Mod(modid, name, version, mcversion, ...)` + 嵌套 `@Mod.EventHandler`、`@Mod.InstanceFactory`、`@Mod.Instance`、`@Mod.EventBusSubscriber` |
+| `fml/common/Mod` | `@Mod` 完整 1.12.2 注解面：`modid, name, version, mcversion, acceptableRemoteVersions, acceptedMinecraftVersions, certificateFingerprint, updateJSON, guiFactory, dependencies, customProperties, canBeDeactivated, clientSideOnly, serverSideOnly` + 嵌套 `@Mod.EventHandler`、`@Mod.InstanceFactory`、`@Mod.Instance`、`@Mod.EventBusSubscriber` |
 | `fml/common/Loader` | `Loader.isModLoaded(String)`（Fabric 模组 / 本次服务的 legacy 模组 / `minecraft` / `forge` = true）、`instance()`、`isDedicatedServer()`、模组列表 `getIndexedModList()` / `getActiveModList()` / `getModContainer(String)`（`minecraft` 版本读宿主 jar 的 `host.txt`，`forge` = `ForgeVersion.version`，Fabric 模组来自 FabricLoader，legacy 来自本次服务的模组） |
 | `fml/common/ModMetadata` | `modId` / `name` / `version` / `description` 的 getter/setter + Forge 1.12.2 公开字段 `updateJSON`、`parentMod`、`requiredMods`、`childMods`、`authorList`、`credits`、`url`、`logoFile`、`screenshots`、`clientSideOnly`、`serverSideOnly`、`autogenerated` |
 | `fml/common/ModContainer` | 1.12.2 `ModContainer` 接口 shim：`getModId()` / `getName()` / `getVersion()` / `getMod()` / `getMetadata()`（`Loader` 的模组列表元素） |
 | `fml/common/FMLLog` | 1.12.2 `FMLLog`：`log`（log4j2 `Logger`，`LogManager.getLogger("ForgeMod")`）+ `info`/`warning`/`severe`/`bigWarning`/`log(Level,...)`；log4j-api 仅编译期依赖（Minecraft 运行时自带），不打进 jar |
 | `fml/common/SidedProxy`、`fml/relauncher/{Side,SideOnly}`、`FMLCommonHandler` | 侧面 / 代理 shim：服务端取 `serverSide`，`getSide()` 返回 `SERVER`；`computeBranding` / `processWindowMessages` / `fireKeyInput` / `fireMouseInput` / `reloadRenderers` / `handleExit` 为空操作，`stripSpecialChars(String)` 去 `§` 格式码 |
-| `fml/common/event/FMLStateEvent`、`FMLConstructionEvent`、`FMLPreInitializationEvent`、`FMLInitializationEvent`、`FMLPostInitializationEvent`、`FMLLoadCompleteEvent`、`FMLServerAboutToStartEvent`、`FMLServerStartingEvent`、`FMLServerStartedEvent`、`FMLServerStoppingEvent` | 生命周期事件；`FMLStateEvent.getSide()` 返回到达事件的侧面；`FMLPreInitializationEvent.getSuggestedConfigurationFile()` → `<gameDir>/config/<modid>.cfg`，`getSourceFile()` → `mods/` 里的原始模组 jar（不是 remapped 副本）；服务器事件只提供事件对象（`registerServerCommand` 等需要 MC 命令类型的 API 未提供） |
+| `fml/common/event/FMLStateEvent`、`FMLConstructionEvent`、`FMLPreInitializationEvent`、`FMLInitializationEvent`、`FMLPostInitializationEvent`、`FMLLoadCompleteEvent`、`FMLServerAboutToStartEvent`、`FMLServerStartingEvent`、`FMLServerStartedEvent`、`FMLServerStoppingEvent`、`FMLModDisabledEvent` | 生命周期事件；`FMLStateEvent.getSide()` 返回到达事件的侧面；`FMLPreInitializationEvent.getSuggestedConfigurationFile()` → `<gameDir>/config/<modid>.cfg`，`getModConfigurationDirectory()` → 该文件的父目录（`config/`），`getSourceFile()` → `mods/` 里的原始模组 jar（不是 remapped 副本）；`FMLModDisabledEvent` 是类型 shim（`@Mod.canBeDeactivated` 模组可声明它的处理器，当前不派发）；服务器事件只提供事件对象（`registerServerCommand` 等需要 MC 命令类型的 API 未提供） |
+| `event/entity/EntityJoinWorldEvent` | 1.12.2 `EntityJoinWorldEvent extends Event`（`@Cancelable`）：`getEntity()` 返回 `class_1297`（Entity）、`getWorld()` 返回 `class_1937`（Level），两个 intermediary 名在 1.21.1 / 1.21.11 相同（编译期 stub `fabric/compile-stubs/java/net/minecraft/class_1297.java`、`class_1937.java`，不打进 jar）；只提供事件类型，不派发实体入世界事件 |
 | `common/config/Configuration` | 1.12.2 `Configuration` shim：`category.key=value` 的 `.cfg` 读写（`load`/`save`/`getInt`/`getBoolean`/`getFloat`/`getDouble`/`getString`/`getStringList`/`get(String category,key,...)`→`Property`/`getCategory`） |
 | `common/MinecraftForge`、`fml/common/eventhandler/{Event,EventBus,IEventBus,SubscribeEvent,Cancelable,EventPriority}` | 事件总线：`EVENT_BUS` / `TERRAIN_GEN_BUS` / `ORE_GEN_BUS`；`EventBus implements IEventBus`；对象或 `Class` 监听器、`@SubscribeEvent(priority, receiveCanceled)` 按优先级调用、`@Cancelable` 取消短路、`Event.setResult` |
 | `common/{ForgeVersion,ForgeModContainer}`、`common/util/Constants`、`event/RegistryEvent`、`fml/common/gameevent/TickEvent` | 纯类型 shim（零 MC 依赖）：`ForgeVersion` 常量（14.23.5.2859 / 1.12.2）；`ForgeModContainer` 开关（`forgeCloudsEnabled`、`zombieBabyChance`、`allowEmissiveItems` 等）；`Constants.NBT.TAG_*` + `MAX_NBT_DEPTH`；`RegistryEvent<T>` + `RegistryEvent.Register<T>`（`getRegistry()` / `setModContainer`，**不自动派发**）；`TickEvent` + `Phase`/`Type` 与 `ServerTickEvent`/`ClientTickEvent`/`PlayerTickEvent`/`WorldTickEvent`/`RenderTickEvent`（供 `@SubscribeEvent` 签名解析；不带 `player`/`world` 字段，也不派发） |
@@ -144,7 +157,46 @@ Loading 5 mods:
 [Server thread/INFO]: Done (...)! For help, type "help"
 ```
 
-1.21.1 宿主日志同形（`legacyconnector-fabric 1.21.1-0.1.0`、`host Fabric 1.21.1 (intermediary)`、`62538 canonical -> intermediary rows`）。
+1.21.1 宿主日志同形（`legacyconnector-fabric 1.21.1-0.1.0`、`host Fabric 1.21.1 (intermediary)`）。
+
+### 真实 1.12.2 模组验收（第五轮）：AI Improvements 0.0.1b3
+
+从 Modrinth 取真实 1.12.2 Forge 模组 **AI Improvements**（`AIImprovements-1.12-0.0.1b3.jar`，7,266 字节，server_side=required；
+`https://cdn.modrinth.com/data/DSVgwcji/versions/kOyZhvg3/AIImprovements-1.12-0.0.1b3.jar`，jar 不提交进仓库）放进 `mods/` 一起起服：
+
+```
+curl -L -o /tmp/realmods/ai-improvements.jar https://cdn.modrinth.com/data/DSVgwcji/versions/kOyZhvg3/AIImprovements-1.12-0.0.1b3.jar
+JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1 --extra-jar /tmp/realmods/ai-improvements.jar \
+    --expect "[legacyconnector-fabric] served AI-Improvements (ai-improvements.jar, mcversion 1.12.2): 2/3 classes remapped" \
+    --expect "forge lifecycle: aiimprovements (com.builtbroken.ai.improvements.AIImprovements, version 0.0.1.3, mcversion ): preInit>init>postInit (4 handlers" \
+    --expect-file config/bbm/AI_Improvements.cfg
+# 1.21.11 同样跑一遍：--mc 1.21.11（--expect "served AI-Improvements ..." 前缀即可）
+```
+
+模组内容与这次验收真正走到的路径：
+
+| 模组元素 | 1.12.2 写法 | 走通需要什么 |
+|---|---|---|
+| `mcmod.info` | `mcversion: "1.12"`、modid `AI-Improvements` | `normalizeMcVersion` 归一 `1.12` → `1.12.2`（否则整包被跳过） |
+| `@Mod(acceptableRemoteVersions="*", canBeDeactivated=true, acceptedMinecraftVersions="[1.12]", ...)` | 完整注解面 | `Mod` shim 补齐 7 个注解元素（含默认值），`canBeDeactivated` 落在 `FMLModDisabledEvent` 类型 shim 上 |
+| `preInit(FMLPreInitializationEvent)` | `event.getModConfigurationDirectory()` + `new Configuration(new File(dir, "bbm/AI_Improvements.cfg"))` + `getBoolean(...)`×3 + `load()` / `save()` | `FMLPreInitializationEvent.getModConfigurationDirectory()` 新 getter；`Configuration` shim 真实写出 **`config/bbm/AI_Improvements.cfg`**（3 个键：`ReplaceLookHelper.general=true`、其余两项 `=false`） |
+| `init` / `postInit` | 空 / `FastTrig.init()` + `MinecraftForge.EVENT_BUS.register(this)` | 普通类引用 + 事件总线注册（`@SubscribeEvent onEntityJoinWorld(EntityJoinWorldEvent)` 通过参数类型解析） |
+| `FixedEntityLookHelper extends EntityLookHelper` | `super(EntityLiving)`；读父类 `field_75659_a`(entity)/`wantedX..`，写 `field_75655_d` 等 | 自身类 owner 的继承成员解析（`remapInheritedMember`）→ `LookControl.mob = field_6361` 等；`EntityLookHelper` → `class_1333` |
+| `onEntityJoinWorld` 遍历 `goalSelector.availableGoals` | `EntityLiving.field_70714_bg`(goalSelector)、`GoalSelector.field_75782_a`(availableGoals)、`WrappedGoal.field_75733_a`(goal)、`func_70671_ap`(getLookControl)、`func_70661_as`(getNavigation) | 生成器修复后 `Mob.goalSelector = field_6201`、`getLookControl = method_5988`、`getNavigation = method_5942` 自动命中；`availableGoals`/`goal` 两行由 `srg-canonical-extra.tsv` 补 |
+
+两个宿主上实际日志（1.21.1 节选）：
+
+```
+[legacyconnector-fabric] member translation: 40392 SRG -> canonical rows, 84487 canonical -> intermediary rows, 6143 canonical class hierarchy rows
+[legacyconnector-fabric] served AI-Improvements (ai-improvements.jar, mcversion 1.12.2): 2/3 classes remapped -> ai-improvements-1.12.2-remapped.jar [on Knot classpath]
+[legacyconnector-fabric] forge lifecycle: aiimprovements (com.builtbroken.ai.improvements.AIImprovements, version 0.0.1.3, mcversion ): preInit>init>postInit (4 handlers, 0 proxy fields, 0 instance fields on SERVER)
+[Server thread/INFO]: Done (...)! For help, type "help"
+```
+
+`config/bbm/AI_Improvements.cfg` 在 1.21.1 与 1.21.11 两个冒烟服务器上都由模组自己的 `Configuration.save()` 写出（smoke 的 `--expect-file` 校验）。
+`2/3 classes remapped` 中未改写的是 `FastTrig`（纯数学表，无 MC 引用）。`FixedEntityLookHelper` 的 `func_75649_a` 是覆写候选（`LookControl.tick`），当前保持声明名不改（见边界）。
+同一套探针（`/tmp` 里的离线重映射 + 未解析引用统计）对 15 个小型 1.12.2 模组跑下来：AI Improvements 未解析引用 40 → 7，Ageing Spawners 17 → 2，
+Better Than Mending 51 → 6，Jump Over Fences 19 → 4；剩下的都是宿主已删/改形的成员（见边界）。
 
 ## 装法
 
@@ -180,27 +232,34 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricPreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：建翻译层、打宿主版本、调 `FabricLegacyMods.serveAll` |
 | `src/main/java/.../fabric/FabricTranslationLayer.java` | 用 `HostBinding.fabric` 构建 `TranslationLayer` 并单例持有（DCL） |
 | `src/main/java/.../fabric/FabricHostNames.java` | 读 `host.txt`（宿主版本）与 `host-intermediary.tsv`（canonical → 宿主 intermediary 类表） |
-| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`） |
-| `tools/compat/srg_canonical.py` | 生成 `srg-canonical.tsv`：SRG → 1.16.5/1.14.4 intermediary → canonical 1.21.1 Mojang 名（带 `@owner` 消歧与 1.14.4 回退） |
+| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员 |
+| `tools/compat/srg_canonical.py` | 生成 `srg-canonical.tsv`：SRG → 1.16.5/1.14.4 intermediary → canonical 1.21.1 Mojang 名（带 `@owner` 消歧与 1.14.4 回退；两趟解析 client.txt） |
+| `tools/compat/host_supers.py` | 生成 `fabric/host-supers.tsv`：读 1.21.1 服务端 jar 类头 + Mojang client mappings + Yarn，写出 canonical 类 → 直接超类/接口 |
 | `src/main/java/.../fabric/FabricLegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射 jar（类 + 成员）、挂 Knot 类加载器 |
 | `src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符；类自身 field/method 描述符；owner 感知的成员名替换，按引用复制 NameAndType）；`ConstructorRedirect` 回调做 `new X; dup; ...; invokespecial X.<init>` → `nop; nop; ...; invokestatic 工厂` 的等长改写（直线与分支参数都支持，分支时同步改写 `StackMapTable` 并重建 `Code` 属性），无 ASM 依赖 |
 | `src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
 | `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook |
 | `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、注册表、网络），纯 JDK、与 MC 版本无关 |
-| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 9 条成员名，其中 6 条是 1.14.4 后改名的成员），每个宿主 jar 各跑一遍 |
+| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 16 条成员名：改名成员、继承链回溯、真实模组补行、自身类继承成员），每个宿主 jar 各跑一遍 |
 | `tools/fabric/build_fabric.py` | 构建脚本：canonical 表 → 宿主过滤 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
-| `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`） |
+| `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`；`--extra-jar PATH` 注入下载的真实旧版模组、`--expect TEXT` / `--expect-file PATH` 追加断言） |
 
 ## 这一版的边界（实话）
 
 - **成员名只覆盖 `func_*` / `field_*`（SRG）**：MCP 反混淆名（`getItem`）不翻（生产环境的 1.12.2 Forge 字节码写的就是 SRG id）。
-  SRG → canonical 1.21.1 已走 1.16.5/1.14.4 双路线（共 21,640 个 id 拿到 1.21.1 名），仍有 13,341 个 id 只能用 1.14.4 名；
+  SRG → canonical 1.21.1 已走 1.16.5/1.14.4 双路线（共 28,384 个 id 拿到 1.21.1 名），仍有 11,201 个 id 只能用 1.14.4 名；
   描述符改形（如 1.12.2 实例方法 `ItemStack.isSame` 在 1.21.1 变成静态 `isSameItem(ItemStack,ItemStack)`）的成员查不到宿主行，保持原名。
-- **宿主删掉的符号回退原名**：1.21.11 宿主下，1.21.1 有而 1.21.11 没有的 552 个类、9,156 条成员（2,404 条 owner 类已删 + 6,752 条成员消失/改形）查不到 → 保持原名，需要后续 stand-in / 迁移层。
+- **真实 1.12.2 模组撞到的“改形/已删成员”是下一层要做的**（第五轮探针实测，保持原名不猜）：
+  实例字段 → getter/setter 或 `Vec3 position`（`Entity.posX/posY/posZ` = `field_70165_t/u/v`、`motionY`）；方法 → 字段（`Entity.getPosition()` `func_180425_c` 在 1.21.1 是 `blockPosition` 字段）；
+  `LookControl.hasWanted`（`field_75655_d`，1.21.1 已无此布尔）；`Mth.sqrt(double)` 在 1.21.1 只有 `sqrt(float)`；`MobSpawnerBaseLogic.getEntityId()/getPos()`（`func_190895_g` / `func_177221_b`，已无）；
+  `IBlockState.getMaterial()`（Flattening 删了 `Material`）；`SharedMonsterAttributes.MAX_HEALTH` 等静态字段（1.21.1 改为 `Attributes` 的 `Holder`）；药水 API（`Potion` → `Holder<MobEffect>`）；
+  `World.getTileEntity()` 的 `TileEntity` 参数、`IBlockState.getBlock()` 等**名字/描述符同形的已由继承链回溯修好**。
+- **模组类覆写宿主方法**：`FixedEntityLookHelper.func_75649_a()` 当前保持原名声明（不改写到宿主 `tick`），所以这类覆写在 1.21.1 不会真的顶替原方法；类内自身调用与继承字段访问是通的。
+- **宿主删掉的符号回退原名**：1.21.11 宿主下，1.21.1 有而 1.21.11 没有的 552 个类、14,356 条成员（3,223 条 owner 类已删 + 11,133 条成员消失/改形）查不到 → 保持原名，需要后续 stand-in / 迁移层。
 - **1.12.2 里被 1.13/1.14 删掉或改形的类**（约 799 个）没有 1.14.4 对应物，保持 1.12.2 原名不猜；需要 stand-in / migrate 层。
   `forward/1.12.2/mc-classes.tsv` 2,374 → 2,443 行：新增 69 个内部类 `Outer$Inner` 由外层规则推导（`Mojang(Outer)$Inner`），且必须在 1.14.4 客户端类宇宙里存在才写出（`join_1122.py` 第三腿 fixpoint）。
 - **只含 legacy 时代别名的类**（如 1.6.4 `net/minecraft/util/Icon` → 规范名 `net/minecraft/util/IIcon`）在 Fabric 绑定里保持规范名不变，不猜 intermediary 名。
-- **Forge API 是最小 shim**：生命周期（含 loadComplete 与服务器事件）+ 事件总线 + `@SidedProxy` / `@Mod.Instance` / `Loader`（含模组列表）+ `Configuration` + 内存级注册表/网络 + 纯类型类（`ForgeVersion`、`ForgeModContainer`、`Constants.NBT`、`RegistryEvent`、`TickEvent`、`ModContainer`、`FMLLog`）；不创建真实游戏方块/物品/实体，网络不跨端发字节；`RegistryEvent.Register` / `TickEvent` 只提供类型与接口（由模组或调用方自行 `post`），未做 Forge 的注册事件自动派发、`cpw.mods.fml.*`（1.7/1.8 旧包名）、`FMLEventChannel`、依赖排序、配置 GUI、mod 专用总线、`FMLServerStartingEvent.registerServerCommand`（要 MC 命令类型）；`FMLServerStoppingEvent` 只在 JVM shutdown hook 里尽力派发；`IForgeRegistryEntry` / `IForgeRegistry` 签名已是 `ResourceLocation`，但注册表仍是占位字符串键的内存注册表（不是真实游戏对象）。
+- **Forge API 是最小 shim**：生命周期（含 loadComplete 与服务器事件）+ 事件总线 + `@SidedProxy` / `@Mod.Instance` / `Loader`（含模组列表）+ `Configuration` + 内存级注册表/网络 + 纯类型类（`ForgeVersion`、`ForgeModContainer`、`Constants.NBT`、`RegistryEvent`、`TickEvent`、`ModContainer`、`FMLLog`）+ `EntityJoinWorldEvent` / `FMLModDisabledEvent` 类型（不派发）；还没有 `@Config` 注解配置系统 + `ConfigManager` / `LivingSpawnEvent` / `BlockEvent` / `ConfigChangedEvent`（Ageing Spawners 这类模组就卡在这几个 shim 上）；不创建真实游戏方块/物品/实体，网络不跨端发字节；`RegistryEvent.Register` / `TickEvent` 只提供类型与接口（由模组或调用方自行 `post`），未做 Forge 的注册事件自动派发、`cpw.mods.fml.*`（1.7/1.8 旧包名）、`FMLEventChannel`、依赖排序、配置 GUI、mod 专用总线、`FMLServerStartingEvent.registerServerCommand`（要 MC 命令类型）；`FMLServerStoppingEvent` 只在 JVM shutdown hook 里尽力派发；`IForgeRegistryEntry` / `IForgeRegistry` 签名已是 `ResourceLocation`，但注册表仍是占位字符串键的内存注册表（不是真实游戏对象）。
 - **`Signature` 属性与 `InvokeDynamic` 不改写**；`ClassFileRemapper` 只动常量池里的类引用、描述符、成员引用名，以及（上述）类自身描述符与构造器重定向（含分支参数，栈图随之改写）；参数表达式里嵌套另一个 `new` 的构造、把构造器引用当方法句柄用的写法尚未覆盖。
 - **只在专用服务端验证过**（Fabric 1.21.1 + Fabric 1.21.11，离线平坦世界）；客户端（含 mixin 环境）未实跑。
 - `Class.forName` 探针只用于自测（`probe.txt` 由演示 jar 自带），不是模组入口机制。

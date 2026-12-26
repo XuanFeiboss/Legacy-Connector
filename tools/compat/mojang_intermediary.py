@@ -48,37 +48,43 @@ def generate(client_path: Path, tiny_text: str) -> tuple[dict[str, str], dict]:
     mojang_by_obf: dict[str, tuple[str, str, str]] = {}  # obfOwner|obfName|obfDesc -> (mojangOwner, mojangName, mojangDesc)
     current = None
     mojang_class_rows = mojang_method_rows = mojang_field_rows = 0
-    with open(client_path, encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("#") or not line.strip():
+    # Two passes over client.txt: the class table is collected first, because a member line's descriptor
+    # may reference a class that is declared further down the file (Mob's `lookControl` field is declared
+    # before LookControl itself). A single streaming pass left those descriptors in Mojang notation, so
+    # they never matched the obfuscated key of Yarn's tiny and the rows were silently dropped.
+    lines = [line for line in client_path.read_text(encoding="utf-8").splitlines()
+             if not line.startswith("#") and line.strip()]
+    for line in lines:
+        m = CLASS.match(line)
+        if m:
+            classes[m.group(1)] = m.group(2).replace(".", "/")
+            mojang_class_rows += 1
+    for line in lines:
+        m = CLASS.match(line)
+        if m:
+            current = m.group(1)
+            continue
+        m = METHOD.match(line)
+        if m:
+            if current is None or current not in classes:
                 continue
-            m = CLASS.match(line)
-            if m:
-                current = m.group(1)
-                classes[current] = m.group(2).replace(".", "/")
-                mojang_class_rows += 1
+            name, ret, args, obf = m.group(2), m.group(1), m.group(3), m.group(4)
+            obf_desc = "(" + "".join(_obf_desc(a, classes) for a in args.split(",") if a) + ")" + _obf_desc(ret, classes)
+            mojang_desc = "(" + "".join(_mojang_desc(a) for a in args.split(",") if a) + ")" + _mojang_desc(ret)
+            key = f"{classes[current]}|{obf}|{obf_desc}"
+            mojang_by_obf[key] = (current.replace(".", "/"), name, mojang_desc)
+            mojang_method_rows += 1
+            continue
+        m = FIELD.match(line)
+        if m:
+            if current is None or current not in classes:
                 continue
-            m = METHOD.match(line)
-            if m:
-                if current is None or current not in classes:
-                    continue
-                name, ret, args, obf = m.group(2), m.group(1), m.group(3), m.group(4)
-                obf_desc = "(" + "".join(_obf_desc(a, classes) for a in args.split(",") if a) + ")" + _obf_desc(ret, classes)
-                mojang_desc = "(" + "".join(_mojang_desc(a) for a in args.split(",") if a) + ")" + _mojang_desc(ret)
-                key = f"{classes[current]}|{obf}|{obf_desc}"
-                mojang_by_obf[key] = (current.replace(".", "/"), name, mojang_desc)
-                mojang_method_rows += 1
-                continue
-            m = FIELD.match(line)
-            if m:
-                if current is None or current not in classes:
-                    continue
-                typ, name, obf = m.group(1), m.group(2), m.group(3)
-                obf_desc = _obf_desc(typ, classes)
-                mojang_desc = _mojang_desc(typ)
-                key = f"{classes[current]}|{obf}|{obf_desc}"
-                mojang_by_obf[key] = (current.replace(".", "/"), name, mojang_desc)
-                mojang_field_rows += 1
+            typ, name, obf = m.group(1), m.group(2), m.group(3)
+            obf_desc = _obf_desc(typ, classes)
+            mojang_desc = _mojang_desc(typ)
+            key = f"{classes[current]}|{obf}|{obf_desc}"
+            mojang_by_obf[key] = (current.replace(".", "/"), name, mojang_desc)
+            mojang_field_rows += 1
 
     # Yarn mergedv2 tiny: c\tobf\tintermediary\tnamed ; \tm/\tf\tobfDesc\tobfName\tintermediaryName\tnamedName
     yarn_members: dict[str, str] = {}  # obfOwner|obfName|obfDesc -> intermediaryName

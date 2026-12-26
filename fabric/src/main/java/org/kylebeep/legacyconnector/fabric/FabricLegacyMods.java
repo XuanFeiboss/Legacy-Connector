@@ -67,7 +67,8 @@ public final class FabricLegacyMods {
         SERVED.clear();
         FabricHostMembers members = FabricHostMembers.load(layer);
         log("member translation: " + members.srgRows() + " SRG -> canonical rows, "
-                + members.intermediaryRows() + " canonical -> intermediary rows");
+                + members.intermediaryRows() + " canonical -> intermediary rows, "
+                + members.supersRows() + " canonical class hierarchy rows");
         Path modsDir = gameDir.resolve("mods");
         List<LegacyMod> mods = discover(modsDir);
         if (mods.isEmpty()) {
@@ -132,17 +133,35 @@ public final class FabricLegacyMods {
             String mcversion = group(MCVERSION, text);
             if (mcversion == null) return null;
             return new LegacyMod(jar, orDefault(group(MODID, text), jar.getFileName().toString()), orDefault(group(NAME, text), ""),
-                    orDefault(group(VERSION, text), "?"), mcversion.trim());
+                    orDefault(group(VERSION, text), "?"), normalizeMcVersion(mcversion));
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /**
+     * mcmod.info {@code mcversion} of many 1.12-era mods names the minor line rather than a release the
+     * single rule ranks ({@code "1.12"} in AI Improvements for 1.12.2, {@code "1.8"} for 1.8.9, ...).
+     * A version the rule does not rank maps to the newest ranked release of its line ({@code 1.12} ->
+     * {@code 1.12.2}); everything else is returned trimmed as written (unknown versions are still skipped
+     * by the caller).
+     */
+    static String normalizeMcVersion(String mcversion) {
+        String version = mcversion.trim();
+        if (RuleVersions.rank(version) >= 0) return version;
+        String best = null;
+        for (String candidate : RuleVersions.order()) {
+            if (candidate.startsWith(version + ".") && (best == null || RuleVersions.rank(candidate) > RuleVersions.rank(best))) {
+                best = candidate;
+            }
+        }
+        return best != null ? best : version;
     }
 
     private static Served remap(LegacyMod mod, Path outJar, TranslationLayer layer, FabricHostMembers members) throws IOException {
         Files.createDirectories(outJar.getParent());
         int classes = 0;
         int changed = 0;
-        ClassFileRemapper.MemberMapper memberMapper = (owner, name, desc) -> members.remapMember(mod.sourceVersion(), owner, name, desc);
         java.util.function.UnaryOperator<String> classMapper = name -> layer.translate(mod.sourceVersion(), name);
         ClassFileRemapper.ConstructorRedirect redirects = constructorRedirects(classMapper);
         try (ZipFile in = new ZipFile(mod.jar().toFile()); ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(outJar))) {
@@ -156,7 +175,8 @@ public final class FabricLegacyMods {
                 }
                 if (entry.getName().endsWith(".class")) {
                     classes++;
-                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, memberMapper, redirects);
+                    String ownName = entry.getName().substring(0, entry.getName().length() - ".class".length());
+                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, memberMapperFor(mod, members, ownName, data), redirects);
                     if (remapped != data) {
                         changed++;
                         data = remapped;
@@ -168,6 +188,26 @@ public final class FabricLegacyMods {
             }
         }
         return new Served(mod, outJar, classes, changed);
+    }
+
+    /**
+     * Member mapper of one legacy class. References owned by Minecraft classes go through the host member
+     * table (SRG -> canonical -> intermediary, walking the canonical superclass chain). References owned by
+     * the legacy class itself are either methods it declares (kept as written: they are the class's own
+     * code, not a host member) or members it inherits from its Minecraft superclass and reads through its
+     * own name ({@code FixedEntityLookHelper.field_75659_a} is the protected {@code entity} field of
+     * {@code EntityLookHelper}); those resolve from the canonical form of the superclass.
+     */
+    private static ClassFileRemapper.MemberMapper memberMapperFor(LegacyMod mod, FabricHostMembers members, String ownName, byte[] data) {
+        String superName = ClassFileRemapper.superName(data);
+        java.util.Set<String> declared = ClassFileRemapper.declaredMethodNames(data);
+        return (owner, name, desc) -> {
+            if (owner.equals(ownName)) {
+                if (name.startsWith("func_") && declared.contains(name)) return null;
+                return members.remapInheritedMember(mod.sourceVersion(), superName, name, desc);
+            }
+            return members.remapMember(mod.sourceVersion(), owner, name, desc);
+        };
     }
 
     /**

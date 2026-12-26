@@ -1,0 +1,14 @@
+# Hand rows merged over srg-canonical.tsv by FabricHostMembers (extra rows are added or override the generated row).
+# Every row comes from probing real 1.12.2 Forge mods; the target is the canonical 1.21.1 Mojang member name that
+# exists in host-intermediary-members.tsv (same shape as the 1.12.2 call).
+# Entity.getEntityWorld() -> Entity.level() (B: the generated table pointed at CommandSender's old name)
+func_130014_f_@net/minecraft/world/entity/Entity	level
+# GoalSelector.getAvailableGoals / WrappedGoal.getGoal (AI Improvements)
+field_75782_a	availableGoals
+field_75733_a	goal
+# ItemStack.setItemDamage -> setDamageValue (Better Than Mending)
+func_77964_b	setDamageValue
+# LivingEntity.addPotionEffect -> addEffect(MobEffectInstance)
+func_70690_d	addEffect
+# Entity.remove() -> Entity.discard() (the 1.16.5 intermediary id method_5650()V no longer exists in 1.21.1)
+func_70106_y	discard
