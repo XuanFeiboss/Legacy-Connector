@@ -12,10 +12,10 @@
   "environment": "*",
   "entrypoints": {
     "preLaunch": [
-      "org.kylebeep.legacyconnector.fabric.Fabric1211PreLaunch"
+      "org.kylebeep.legacyconnector.fabric.FabricPreLaunch"
     ],
     "main": [
-      "org.kylebeep.legacyconnector.fabric.Fabric1211Mod"
+      "org.kylebeep.legacyconnector.fabric.FabricMod"
     ]
   },
   "depends": {

@@ -33,10 +33,10 @@ import net.minecraftforge.fml.relauncher.Side;
  * <p>Not yet: the Forge registry system, networking, capabilities, dependency sorting, the client-only startup
  * steps, the rest of {@code FMLCommonHandler}.</p>
  */
-public final class Fabric1211ForgeLifecycle {
+public final class FabricForgeLifecycle {
     private static final List<String> STARTED = new ArrayList<>();
 
-    private Fabric1211ForgeLifecycle() {}
+    private FabricForgeLifecycle() {}
 
     /** Mod ids whose {@code @Mod} class was constructed and taken through the three lifecycle stages. */
     public static synchronized List<String> started() {
@@ -44,11 +44,11 @@ public final class Fabric1211ForgeLifecycle {
     }
 
     /** Finds and starts every {@code @Mod} class of the served legacy jars. Returns the number of mods started. */
-    public static synchronized int run(Path gameDir, List<Fabric1211LegacyMods.Served> served) {
+    public static synchronized int run(Path gameDir, List<FabricLegacyMods.Served> served) {
         STARTED.clear();
-        ClassLoader loader = Fabric1211ForgeLifecycle.class.getClassLoader();
+        ClassLoader loader = FabricForgeLifecycle.class.getClassLoader();
         List<Class<?>> types = new ArrayList<>();
-        for (Fabric1211LegacyMods.Served item : served) {
+        for (FabricLegacyMods.Served item : served) {
             for (String className : classNames(item.remappedJar())) {
                 try {
                     types.add(Class.forName(className, false, loader));
@@ -67,7 +67,7 @@ public final class Fabric1211ForgeLifecycle {
             }
         }
         if (subscribers > 0) {
-            Fabric1211LegacyMods.log("forge event bus: " + subscribers + " @Mod.EventBusSubscriber class(es) registered");
+            FabricLegacyMods.log("forge event bus: " + subscribers + " @Mod.EventBusSubscriber class(es) registered");
         }
 
         int started = 0;
@@ -103,7 +103,7 @@ public final class Fabric1211ForgeLifecycle {
             invokeStage(handlers, instance, new FMLPostInitializationEvent(meta));
 
             STARTED.add(modId);
-            Fabric1211LegacyMods.log("forge lifecycle: " + modId + " (" + type.getName() + ", version " + mod.version()
+            FabricLegacyMods.log("forge lifecycle: " + modId + " (" + type.getName() + ", version " + mod.version()
                     + ", mcversion " + mod.mcversion() + "): preInit>init>postInit (" + handlers.size() + " handlers, "
                     + proxies + " proxy fields on " + FMLCommonHandler.instance().getSide() + ")");
             return true;
@@ -112,7 +112,7 @@ public final class Fabric1211ForgeLifecycle {
             if (cause.getClass().getName().equals("java.lang.reflect.InvocationTargetException") && cause.getCause() != null) {
                 cause = cause.getCause();
             }
-            Fabric1211LegacyMods.log("forge lifecycle FAILED for " + modId + ": " + cause);
+            FabricLegacyMods.log("forge lifecycle FAILED for " + modId + ": " + cause);
             return false;
         }
     }
@@ -160,7 +160,7 @@ public final class Fabric1211ForgeLifecycle {
                 }
             }
         } catch (Exception e) {
-            Fabric1211LegacyMods.log("cannot scan " + jar.getFileName() + " for @Mod classes: " + e);
+            FabricLegacyMods.log("cannot scan " + jar.getFileName() + " for @Mod classes: " + e);
         }
         return names;
     }

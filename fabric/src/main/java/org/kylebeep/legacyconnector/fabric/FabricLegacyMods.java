@@ -31,7 +31,7 @@ import org.kylebeep.legacyconnector.loader.rule.TranslationLayer;
  *
  * <p>Slice: class names only. Member names (SRG / MCP), Forge APIs and registries are not translated yet.</p>
  */
-public final class Fabric1211LegacyMods {
+public final class FabricLegacyMods {
     /** Log prefix. */
     public static final String PREFIX = "[legacyconnector-fabric]";
     /** Where remapped jars are written, relative to the game directory. */
@@ -52,7 +52,7 @@ public final class Fabric1211LegacyMods {
 
     private static final List<Served> SERVED = new ArrayList<>();
 
-    private Fabric1211LegacyMods() {}
+    private FabricLegacyMods() {}
 
     /** Legacy mods served this launch. */
     public static synchronized List<Served> served() {
@@ -62,7 +62,7 @@ public final class Fabric1211LegacyMods {
     /** Remaps and serves every legacy Forge mod jar in {@code gameDir/mods}. Called once, at preLaunch. */
     public static synchronized List<Served> serveAll(Path gameDir, TranslationLayer layer) {
         SERVED.clear();
-        Fabric1211Members members = Fabric1211Members.load(layer);
+        FabricHostMembers members = FabricHostMembers.load(layer);
         log("member translation: " + members.srgRows() + " SRG -> Mojang rows, "
                 + members.intermediaryRows() + " Mojang -> intermediary rows");
         Path modsDir = gameDir.resolve("mods");
@@ -135,7 +135,7 @@ public final class Fabric1211LegacyMods {
         }
     }
 
-    private static Served remap(LegacyMod mod, Path outJar, TranslationLayer layer, Fabric1211Members members) throws IOException {
+    private static Served remap(LegacyMod mod, Path outJar, TranslationLayer layer, FabricHostMembers members) throws IOException {
         Files.createDirectories(outJar.getParent());
         int classes = 0;
         int changed = 0;

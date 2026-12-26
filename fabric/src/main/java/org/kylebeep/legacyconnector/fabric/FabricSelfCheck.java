@@ -5,19 +5,20 @@ import java.util.List;
 import org.kylebeep.legacyconnector.loader.rule.TranslationLayer;
 
 /**
- * Headless self-check of the Fabric 1.21.1 mod: loads the layer from the classpath exactly as the
- * preLaunch entrypoint does and checks known canonical -> intermediary translations.
+ * Headless self-check of the Fabric host mod (one jar per Minecraft host version: 1.21.1, 1.21.11, ...):
+ * loads the layer from the classpath exactly as the preLaunch entrypoint does and checks known
+ * canonical -> intermediary translations and member translations against the host tables the jar carries.
  *
- * <p>Run from the built jar: {@code java -cp legacyconnector-fabric-1.21.1-<ver>.jar
- * org.kylebeep.legacyconnector.fabric.Fabric1211SelfCheck} (exits 1 on mismatch).</p>
+ * <p>Run from the built jar: {@code java -cp legacyconnector-fabric-<mc>-<ver>.jar
+ * org.kylebeep.legacyconnector.fabric.FabricSelfCheck} (exits 1 on mismatch).</p>
  */
-public final class Fabric1211SelfCheck {
-    private Fabric1211SelfCheck() {}
+public final class FabricSelfCheck {
+    private FabricSelfCheck() {}
 
     public static void main(String[] args) {
-        TranslationLayer layer = Fabric1211TranslationLayer.load();
-        System.out.println("fabric 1.21.1 host binding: canonical -> intermediary, loaded via "
-                + Fabric1211Names.RESOURCE);
+        TranslationLayer layer = FabricTranslationLayer.load();
+        System.out.println("fabric " + FabricHostNames.hostVersion()
+                + " host binding: canonical -> intermediary, loaded via " + FabricHostNames.RESOURCE);
 
         List<String[]> failures = new ArrayList<>();
         check(layer, failures, "1.21.1", "net/minecraft/world/level/block/Block", "net/minecraft/class_2248"); // 1.21.1 identity -> intermediary
@@ -46,7 +47,7 @@ public final class Fabric1211SelfCheck {
         }
 
         // member-name leg: SRG id -> Mojang name -> intermediary name
-        Fabric1211Members members = Fabric1211Members.load(layer);
+        FabricHostMembers members = FabricHostMembers.load(layer);
         System.out.println("member tables: " + members.srgRows() + " SRG -> Mojang, " + members.intermediaryRows() + " Mojang -> intermediary");
         checkMember(members, failures, "1.12.2", "net/minecraft/item/ItemStack", "func_77973_b",
                 "()Lnet/minecraft/item/Item;", "method_7909"); // getItem()LItem;
@@ -59,7 +60,7 @@ public final class Fabric1211SelfCheck {
             }
             System.exit(1);
         }
-        System.out.println("fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks + 3 members)");
+        System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 3 members)");
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {
@@ -67,7 +68,7 @@ public final class Fabric1211SelfCheck {
         if (!expected.equals(actual)) failures.add(new String[] {version + " " + name, expected, actual});
     }
 
-    private static void checkMember(Fabric1211Members members, List<String[]> failures, String version,
+    private static void checkMember(FabricHostMembers members, List<String[]> failures, String version,
             String owner, String name, String desc, String expected) {
         String actual = members.remapMember(version, owner, name, desc);
         if (!expected.equals(actual)) {

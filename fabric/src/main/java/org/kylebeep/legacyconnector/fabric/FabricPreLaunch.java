@@ -11,13 +11,13 @@ import org.kylebeep.legacyconnector.loader.rule.TranslationLayer;
  * Mojang name -> intermediary name), then runs the translation pipeline: legacy Forge mod jars in
  * {@code mods/} are remapped through the layer and put on the game classpath.
  */
-public final class Fabric1211PreLaunch implements PreLaunchEntrypoint {
+public final class FabricPreLaunch implements PreLaunchEntrypoint {
     /** Log line prefix. */
     public static final String PREFIX = "[legacyconnector-fabric]";
 
     @Override
     public void onPreLaunch() {
-        TranslationLayer layer = Fabric1211TranslationLayer.load();
+        TranslationLayer layer = FabricTranslationLayer.load();
         SingleClassRule rule = layer.rule();
         int modern = 0;
         for (SingleClassRule.Identity identity : rule.identities()) {
@@ -25,11 +25,11 @@ public final class Fabric1211PreLaunch implements PreLaunchEntrypoint {
         }
         System.out.println(PREFIX + " translation layer loaded at preLaunch: single class rule " + rule.classCount()
                 + " classes (" + modern + " modern era, " + (rule.classCount() - modern) + " legacy era), "
-                + rule.aliasCount() + " aliases; host Fabric 1.21.1 (intermediary)");
+                + rule.aliasCount() + " aliases; host Fabric " + FabricHostNames.hostVersion() + " (intermediary)");
         System.out.println(PREFIX + " check: 1.21.1 net/minecraft/world/level/block/Block -> "
                 + layer.translate("1.21.1", "net/minecraft/world/level/block/Block"));
         try {
-            Fabric1211LegacyMods.serveAll(FabricLoader.getInstance().getGameDir(), layer);
+            FabricLegacyMods.serveAll(FabricLoader.getInstance().getGameDir(), layer);
         } catch (Throwable t) {
             System.out.println(PREFIX + " legacy mod pipeline failed: " + t);
             t.printStackTrace(System.out);

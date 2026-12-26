@@ -1,29 +1,44 @@
 #!/usr/bin/env python3
-"""Builds the Fabric 1.21.1 jar of the Legacy Connector translation layer.
+"""Builds the Fabric host jar(s) of the Legacy Connector translation layer.
 
-Output: fabric-1.21.1/build/legacyconnector-fabric-1.21.1-0.1.0.jar
+One source tree builds one jar per Minecraft host version (Fabric host = the Minecraft version Fabric
+runs the game on):
+    fabric/src/main/java                          shared mod + Forge 1.12.2 shim sources (host independent)
+    fabric/hosts/<mc>/fabric.mod.json             per-host metadata (MC dependency, version)
+    fabric/build/legacyconnector-fabric-<mc>-<ver>.jar   output, one per host
 
-What it does
-  1. Downloads (once, cached under build/fabric-1.21.1/cache):
+Hosts built by default: 1.21.1 and 1.21.11 (pass --mc to choose).
+
+What it does, for each host <mc>
+  1. Downloads (once, cached under build/fabric-<mc>/cache):
        - fabric-loader 0.20.1 (compile-time API of PreLaunchEntrypoint),
-       - Mojang's 1.21.1 client mappings (official name -> Mojang name),
-       - Yarn's 1.21.1 mergedv2 mappings (official -> intermediary -> named).
-  2. Joins Mojang's client mappings with Yarn's merged mappings on the official name and writes the
-     1.21.1 Mojang -> intermediary class table to build/fabric-1.21.1/generated-resources/
-     legacyconnector/fabric/1.21.1-intermediary.tsv. The table is derived, generated at build time
-     and never committed.
-  3. Compiles the host-independent rule package (loader/.../loader/rule + LegacyVersion), the Fabric
-     1.21.1 mod sources (fabric-1.21.1/src/main/java) against fabric-loader.
-  4. Assembles the jar: classes + fabric.mod.json + the rule tables ClassRuleSources reads + the
-     generated name table.
-  5. Runs org.kylebeep.legacyconnector.fabric.Fabric1211SelfCheck from the jar.
+       - the host's Yarn mergedv2 mappings (official -> intermediary -> named).
+     and, once (cached under build/fabric-1.21.1/cache):
+       - Mojang's 1.21.1 client mappings (official -> Mojang) and Yarn's 1.21.1 mergedv2.
+  2. Builds the canonical table (1.21.1 Mojang -> intermediary), then filters it to the host:
+       - class rows are kept when the intermediary class still exists in <mc>,
+       - member rows (MojangOwner|MojangName|MojangDescriptor -> intermediary name) are kept when the
+         host still has the same intermediary member (same intermediary owner, member name and
+         intermediary descriptor).
+     Intermediary names are the stable identity across Minecraft versions, so the canonical name space
+     (1.21.1 Mojang) stays fixed and only the host-side rows that still resolve change.
+     Output (build/fabric-<mc>/generated-resources/legacyconnector/fabric/):
+       host-intermediary.tsv, host-intermediary-members.tsv, host.txt
+  3. Compiles the host-independent rule package (loader/.../loader/rule + LegacyVersion), the Fabric mod
+     sources (fabric/src/main/java) against fabric-loader.
+  4. Assembles the jar: classes + fabric.mod.json (hosts/<mc>/) + the rule tables ClassRuleSources reads
+     + the member table + the host name tables.
+  5. Runs org.kylebeep.legacyconnector.fabric.FabricSelfCheck from the jar.
+  6. Builds the demo legacy mod jars (the same for every host) into build/fabric-<mc>/demo-mods for the
+     real Fabric server smoke test.
 
-Usage: python3 tools/fabric-1.21.1/build_fabric.py
+Usage: python3 tools/fabric/build_fabric.py [--mc 1.21.11] [--mc 1.21.1] [--no-demos]
 Java 21 is taken from $JAVA_HOME/bin (fallback: javac/java on PATH).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -33,9 +48,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-MC_VERSION = "1.21.1"
+CANONICAL_MC = "1.21.1"  # the canonical Mojang name space the single class rule is written in
+DEFAULT_HOSTS = ["1.21.1", "1.21.11"]
 FABRIC_LOADER_VERSION = "0.20.1"
-MOD_VERSION = "1.21.1-0.1.0"
+MOD_VERSION = "0.1.0"
 MOD_ID = "legacyconnector-fabric"
 
 LOADER_URL = (
@@ -72,10 +88,13 @@ RULE_TABLES = [
     "forward/1.20.1/mc-classes.tsv",
 ]
 
-# Member-level tables (read by Fabric1211Members, not ClassRuleSources).
+# Member-level tables (read by FabricHostMembers, not ClassRuleSources).
 MEMBER_TABLES = [
     "forward/1.12.2/srg-mojang.tsv",
 ]
+
+# Resources generated per host into generated-resources/legacyconnector/fabric/.
+HOST_RESOURCE_FILES = ["host-intermediary.tsv", "host-intermediary-members.tsv", "host.txt"]
 
 JAVA_HOME = os.environ.get("JAVA_HOME")
 
@@ -102,26 +121,45 @@ def fetch(url: str, dest: Path, timeout: int = 120) -> None:
     tmp.replace(dest)
 
 
-def resolve_client_mappings_url() -> str:
+def resolve_client_mappings_url(mc: str) -> str:
     with urllib.request.urlopen(VERSION_MANIFEST_URL, timeout=60) as resp:
-        import json
-
         manifest = json.load(resp)
-    entry = next(v for v in manifest["versions"] if v["id"] == MC_VERSION)
+    entry = next((v for v in manifest["versions"] if v["id"] == mc), None)
+    if entry is None:
+        sys.exit(f"error: Minecraft version {mc} is not in {VERSION_MANIFEST_URL}")
     with urllib.request.urlopen(entry["url"], timeout=60) as resp:
-        import json
-
         version = json.load(resp)
     return version["downloads"]["client_mappings"]["url"]
 
 
-def resolve_yarn_version() -> str:
+def resolve_yarn_version(mc: str) -> str:
     with urllib.request.urlopen(YARN_METADATA_URL, timeout=60) as resp:
         text = resp.read().decode("utf-8")
-    builds = [(int(m.group(1)), m.group(0)) for m in re.finditer(rf"{re.escape(MC_VERSION)}\+build\.(\d+)", text)]
+    builds = [
+        (int(m.group(1)), m.group(0))
+        for m in re.finditer(re.escape(mc) + r"\+build\.(\d+)(?![\w.+-])", text)
+    ]
     if not builds:
-        sys.exit(f"error: no Yarn build for {MC_VERSION} in {YARN_METADATA_URL}")
+        sys.exit(f"error: no Yarn build for {mc} in {YARN_METADATA_URL}")
     return max(builds)[1]
+
+
+def ensure_inputs(repo: Path, mc: str, need_client_mappings: bool) -> tuple[Path, Path | None, Path]:
+    """Downloads (once) what building host <mc> needs; returns (cache dir, client.txt or None, yarn jar)."""
+    cache = repo / "build" / f"fabric-{mc}" / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    loader_jar = cache / f"fabric-loader-{FABRIC_LOADER_VERSION}.jar"
+    fetch(LOADER_URL, loader_jar)
+    client_txt: Path | None = None
+    if need_client_mappings:
+        client_txt = cache / f"client-mappings-{mc}.txt"
+        if not client_txt.exists():
+            fetch(resolve_client_mappings_url(mc), client_txt, timeout=180)
+    yarn_version = resolve_yarn_version(mc)
+    yarn_jar = cache / f"yarn-mergedv2-{yarn_version}.jar"
+    if not yarn_jar.exists():
+        fetch(f"https://maven.fabricmc.net/net/fabricmc/yarn/{yarn_version}/yarn-{yarn_version}-mergedv2.jar", yarn_jar)
+    return cache, client_txt, yarn_jar
 
 
 def parse_client_mappings(path: Path) -> dict[str, str]:
@@ -148,15 +186,31 @@ def parse_yarn_classes(tiny: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def write_intermediary_table(
-    obf_to_mojang: dict[str, str],
-    yarn_classes: list[tuple[str, str]],
-    dest: Path,
-    yarn_version: str,
-) -> int:
+def rewrite_desc(desc: str, classes: dict[str, str]) -> str:
+    """Rewrites every L<name>; in a JVM descriptor through classes (unknown names are kept)."""
+    out = []
+    i, n = 0, len(desc)
+    while i < n:
+        if desc[i] == "L":
+            j = desc.find(";", i)
+            if j < 0:
+                out.append(desc[i:])
+                break
+            name = desc[i + 1 : j]
+            out.append("L" + classes.get(name, name) + ";")
+            i = j + 1
+        else:
+            out.append(desc[i])
+            i += 1
+    return "".join(out)
+
+
+def build_canonical_tables(client_txt: Path, tiny: str) -> tuple[dict[str, str], dict[str, str], dict, dict]:
+    """(canonical 1.21.1 Mojang -> intermediary classes, canonical member table, coverage, yarn version info)."""
+    obf_to_mojang = parse_client_mappings(client_txt)
     pairs: dict[str, str] = {}
     missing = 0
-    for official, intermediary in yarn_classes:
+    for official, intermediary in parse_yarn_classes(tiny):
         mojang = obf_to_mojang.get(official)
         if mojang is None:
             missing += 1
@@ -166,69 +220,147 @@ def write_intermediary_table(
             sys.exit(f"error: conflicting intermediary names for {mojang}: {previous} vs {intermediary}")
         pairs[mojang] = intermediary
     if pairs.get("net/minecraft/world/level/block/Block") != "net/minecraft/class_2248":
-        sys.exit("error: joined table fails the Block -> class_2248 sanity check")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with open(dest, "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Minecraft 1.21.1 Mojang official name\tFabric intermediary name (generated at build time, do not edit)\n")
-        f.write(f"# joined on the official name from Mojang client mappings {MC_VERSION} and Yarn {yarn_version} mergedv2\n")
-        for mojang in sorted(pairs):
-            f.write(f"{mojang}\t{pairs[mojang]}\n")
-    print(f"name table: {len(pairs)} classes (yarn classes without a Mojang name: {missing})")
-    return len(pairs)
+        sys.exit("error: canonical table fails the Block -> class_2248 sanity check")
+
+    compat = Path(__file__).resolve().parents[1] / "compat"
+    sys.path.insert(0, str(compat))
+    from mojang_intermediary import generate as generate_member_table
+
+    members, member_coverage = generate_member_table(client_txt, tiny)
+    return pairs, members, member_coverage, {"yarnClassesWithoutMojangName": missing}
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
-    args = ap.parse_args()
-    repo: Path = args.repo
-    build = repo / "build" / "fabric-1.21.1"
+def host_universe(tiny: str) -> tuple[set[str], set[str], dict[str, str]]:
+    """The intermediary name universe of a host Yarn mergedv2 tiny.
+
+    Returns (intermediary class names, 'interOwner|interName|interDescriptor' member rows, obf -> intermediary classes).
+    Member descriptors in a mergedv2 tiny are written in the official namespace, so each one is rewritten
+    into the intermediary namespace before comparison.
+    """
+    obf_to_inter: dict[str, str] = {}
+    raw_members: list[tuple[str, str, str]] = []
+    current: str | None = None
+    for line in tiny.split("\n"):
+        if not line:
+            continue
+        if line.startswith("c\t"):
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                obf_to_inter[parts[1]] = parts[2]
+                current = parts[1]
+            continue
+        if line[0] == "\t" and current is not None:
+            # member lines carry a leading tab: ['', 'm'/'f', obfDesc, obfName, intermediaryName, namedName]
+            parts = line.split("\t")
+            if len(parts) >= 6:
+                raw_members.append((current, parts[4], parts[2]))
+    host_classes = set(obf_to_inter.values())
+    host_members = set()
+    for owner, name, obf_desc in raw_members:
+        host_members.add(f"{obf_to_inter[owner]}|{name}|{rewrite_desc(obf_desc, obf_to_inter)}")
+    return host_classes, host_members, obf_to_inter
+
+
+def filter_to_host(
+    canon_classes: dict[str, str],
+    canon_members: dict[str, str],
+    host_classes: set[str],
+    host_members: set[str],
+) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
+    """Keeps only the canonical rows whose intermediary name still resolves in the host version."""
+    classes = {mojang: inter for mojang, inter in canon_classes.items() if inter in host_classes}
+    members: dict[str, str] = {}
+    dead_owner = dead_member = 0
+    for key, inter in canon_members.items():
+        owner, _, desc = key.split("|", 2)
+        inter_owner = canon_classes.get(owner)
+        if inter_owner is None or inter_owner not in host_classes:
+            dead_owner += 1
+            continue
+        inter_desc = rewrite_desc(desc, canon_classes)
+        if f"{inter_owner}|{inter}|{inter_desc}" in host_members:
+            members[key] = inter
+        else:
+            dead_member += 1
+    stats = {
+        "classes": len(classes),
+        "classesDropped": len(canon_classes) - len(classes),
+        "members": len(members),
+        "membersDroppedOwnerGone": dead_owner,
+        "membersDroppedMemberGone": dead_member,
+    }
+    return classes, members, stats
+
+
+def write_host_resources(
+    res_dir: Path,
+    host_mc: str,
+    host_yarn: str,
+    canon_yarn: str,
+    classes: dict[str, str],
+    members: dict[str, str],
+) -> None:
+    fabric_dir = res_dir / "legacyconnector" / "fabric"
+    fabric_dir.mkdir(parents=True, exist_ok=True)
+    with open(fabric_dir / "host-intermediary.tsv", "w", encoding="utf-8", newline="\n") as f:
+        f.write(
+            f"# canonical {CANONICAL_MC} Mojang class name\tFabric intermediary class name in the {host_mc} host"
+            " (generated at build time, do not edit)\n"
+            f"# canonical rows joined from Mojang client mappings {CANONICAL_MC} and Yarn {canon_yarn}; "
+            f"kept only while the intermediary class exists in Yarn {host_yarn}\n"
+        )
+        for mojang in sorted(classes):
+            f.write(f"{mojang}\t{classes[mojang]}\n")
+    with open(fabric_dir / "host-intermediary-members.tsv", "w", encoding="utf-8", newline="\n") as f:
+        f.write(
+            f"# canonical {CANONICAL_MC} Mojang owner|name|descriptor\tFabric intermediary member name in the {host_mc} host"
+            " (generated at build time, do not edit)\n"
+            f"# kept only while the host still has the same intermediary member (owner, name, intermediary descriptor); "
+            f"host universe from Yarn {host_yarn}\n"
+        )
+        for key in sorted(members):
+            f.write(f"{key}\t{members[key]}\n")
+    (fabric_dir / "host.txt").write_text(f"{host_mc}\n", encoding="utf-8")
+
+
+def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, str], str], build_demos: bool) -> Path:
+    canon_classes, canon_members, canon_yarn = canon
+    build = repo / "build" / f"fabric-{host_mc}"
     cache = build / "cache"
     generated = build / "generated-resources"
-    classes = build / "classes"
-    out_jar = repo / "fabric-1.21.1" / "build" / f"{MOD_ID}-{MOD_VERSION}.jar"
+    classes_dir = build / "classes"
 
-    # 1. inputs
+    # 1. host inputs (loader jar + host Yarn mergedv2)
+    cache, _, yarn_jar = ensure_inputs(repo, host_mc, need_client_mappings=False)
     loader_jar = cache / f"fabric-loader-{FABRIC_LOADER_VERSION}.jar"
-    fetch(LOADER_URL, loader_jar)
-    client_txt = cache / f"client-mappings-{MC_VERSION}.txt"
-    if not client_txt.exists():
-        fetch(resolve_client_mappings_url(), client_txt, timeout=180)
-    yarn_version = resolve_yarn_version()
-    yarn_jar = cache / f"yarn-mergedv2-{yarn_version}.jar"
-    if not yarn_jar.exists():
-        fetch(f"https://maven.fabricmc.net/net/fabricmc/yarn/{yarn_version}/yarn-{yarn_version}-mergedv2.jar", yarn_jar)
+    host_yarn = yarn_jar.name.removeprefix("yarn-mergedv2-").removesuffix(".jar")
     with zipfile.ZipFile(yarn_jar) as z:
-        yarn_tiny = z.read("mappings/mappings.tiny").decode("utf-8")
+        host_tiny = z.read("mappings/mappings.tiny").decode("utf-8")
 
-    # 2. Mojang -> intermediary table
-    for old in generated.rglob("*"):
-        if old.is_file():
-            old.unlink()
-    table = generated / "legacyconnector" / "fabric" / f"{MC_VERSION}-intermediary.tsv"
-    write_intermediary_table(parse_client_mappings(client_txt), parse_yarn_classes(yarn_tiny), table, yarn_version)
-
-    # 2b. Mojang -> intermediary member table (member-name translation leg), from the same inputs
-    member_table = generated / "legacyconnector" / "fabric" / f"{MC_VERSION}-intermediary-members.tsv"
-    subprocess.run(
-        [
-            sys.executable,
-            str(repo / "tools" / "compat" / "mojang_intermediary.py"),
-            str(client_txt),
-            str(yarn_jar),
-            str(member_table),
-        ],
-        check=True,
+    # 2. host tables: canonical 1.21.1 table filtered to what the host still resolves
+    if generated.exists():
+        shutil.rmtree(generated)
+    generated.mkdir(parents=True)
+    host_classes, host_members, _ = host_universe(host_tiny)
+    if "net/minecraft/class_2248" not in host_classes:
+        sys.exit(f"error: host {host_mc} Yarn has no class_2248 (Block); wrong mappings?")
+    h_classes, h_members, stats = filter_to_host(canon_classes, canon_members, host_classes, host_members)
+    write_host_resources(generated, host_mc, host_yarn, canon_yarn, h_classes, h_members)
+    print(
+        f"[{host_mc}] host tables: classes {stats['classes']}/{len(canon_classes)} "
+        f"({stats['classesDropped']} not in host), members {stats['members']}/{len(canon_members)} "
+        f"({stats['membersDroppedOwnerGone']} owner gone, {stats['membersDroppedMemberGone']} member gone/shaped); "
+        f"host Yarn {host_yarn}"
     )
 
-    # 3. compile
+    # 3. compile (shared rule package + shared Fabric mod sources)
     rule_dir = repo / "loader" / "src" / "main" / "java" / "org" / "kylebeep" / "legacyconnector" / "loader" / "rule"
     legacy_version = rule_dir.parent / "LegacyVersion.java"
-    fabric_src = repo / "fabric-1.21.1" / "src" / "main" / "java"
+    fabric_src = repo / "fabric" / "src" / "main" / "java"
     sources = sorted(rule_dir.glob("*.java")) + [legacy_version] + sorted(fabric_src.rglob("*.java"))
-    if classes.exists():
-        shutil.rmtree(classes)
-    classes.mkdir(parents=True)
+    if classes_dir.exists():
+        shutil.rmtree(classes_dir)
+    classes_dir.mkdir(parents=True)
     cmd = [
         java_tool("javac"),
         "--release",
@@ -238,53 +370,88 @@ def main() -> int:
         "-cp",
         str(loader_jar),
         "-d",
-        str(classes),
+        str(classes_dir),
         *map(str, sources),
     ]
-    print("javac:", len(sources), "sources")
+    print(f"[{host_mc}] javac: {len(sources)} sources")
     subprocess.run(cmd, check=True)
 
     # 4. resources + jar
     res = generated
-    fabric_res = repo / "fabric-1.21.1" / "src" / "main" / "resources"
-    shutil.copyfile(fabric_res / "fabric.mod.json", res / "fabric.mod.json")
+    host_mod_json = repo / "fabric" / "hosts" / host_mc / "fabric.mod.json"
+    if not host_mod_json.exists():
+        sys.exit(f"error: missing {host_mod_json} for host {host_mc}")
+    shutil.copyfile(host_mod_json, res / "fabric.mod.json")
     rule_res = repo / "loader" / "src" / "main" / "resources" / "legacyconnector"
     for rel in RULE_TABLES + MEMBER_TABLES:
         src = rule_res / rel
         dst = res / "legacyconnector" / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
+    for name in HOST_RESOURCE_FILES:
+        if not (res / "legacyconnector" / "fabric" / name).exists():
+            sys.exit(f"error: host resource {name} was not generated for {host_mc}")
 
+    out_jar = repo / "fabric" / "build" / f"{MOD_ID}-{host_mc}-{MOD_VERSION}.jar"
     out_jar.parent.mkdir(parents=True, exist_ok=True)
     if out_jar.exists():
         out_jar.unlink()
     with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(
             "META-INF/MANIFEST.MF",
-            "Manifest-Version: 1.0\r\nCreated-By: legacyconnector fabric-1.21.1 build\r\n\r\n",
+            f"Manifest-Version: 1.0\r\nCreated-By: legacyconnector fabric-{host_mc} build\r\n\r\n",
         )
-        for root in (classes, res):
+        for root in (classes_dir, res):
             for path in sorted(p for p in root.rglob("*") if p.is_file()):
                 z.write(path, path.relative_to(root).as_posix())
-    print("jar:", out_jar.relative_to(repo), f"({out_jar.stat().st_size / 1024:.0f} KiB)")
+    print(f"[{host_mc}] jar: {out_jar.relative_to(repo)} ({out_jar.stat().st_size / 1024:.0f} KiB)")
 
     # 5. self-check from the jar classpath
     subprocess.run(
-        [
-            java_tool("java"),
-            "-cp",
-            str(out_jar),
-            "org.kylebeep.legacyconnector.fabric.Fabric1211SelfCheck",
-        ],
+        [java_tool("java"), "-cp", str(out_jar), "org.kylebeep.legacyconnector.fabric.FabricSelfCheck"],
         check=True,
     )
 
-    # 6. demo legacy mod jars for the real Fabric server smoke test
-    demo_out = repo / "fabric-1.21.1" / "build" / "demo-mods"
-    if demo_out.exists():
-        shutil.rmtree(demo_out)
-    for demo in DEMOS:
-        build_demo_mod(demo, repo / "build" / "fabric-1.21.1" / "demo-src" / demo["modid"], demo_out)
+    # 6. demo legacy mod jars for the real Fabric server smoke test (identical for every host)
+    if build_demos:
+        demo_out = build / "demo-mods"
+        if demo_out.exists():
+            shutil.rmtree(demo_out)
+        for demo in DEMOS:
+            build_demo_mod(demo, build / "demo-src" / demo["modid"], demo_out, repo)
+    return out_jar
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    ap.add_argument(
+        "--mc",
+        action="append",
+        dest="hosts",
+        help=f"Minecraft host version to build (repeatable; default: {' '.join(DEFAULT_HOSTS)})",
+    )
+    ap.add_argument("--no-demos", action="store_true", help="skip building the demo legacy mod jars")
+    args = ap.parse_args()
+    repo: Path = args.repo
+    hosts: list[str] = args.hosts or DEFAULT_HOSTS
+
+    # canonical 1.21.1 inputs (Mojang client mappings + Yarn) -> canonical class/member tables
+    canon_cache, canon_client, canon_yarn_jar = ensure_inputs(repo, CANONICAL_MC, need_client_mappings=True)
+    canon_yarn = canon_yarn_jar.name.removeprefix("yarn-mergedv2-").removesuffix(".jar")
+    with zipfile.ZipFile(canon_yarn_jar) as z:
+        canon_tiny = z.read("mappings/mappings.tiny").decode("utf-8")
+    canon_classes, canon_members, member_cov, class_cov = build_canonical_tables(canon_client, canon_tiny)
+    print(
+        f"canonical {CANONICAL_MC}: classes {len(canon_classes)} (yarn classes without a Mojang name: "
+        f"{class_cov['yarnClassesWithoutMojangName']}), members {len(canon_members)} "
+        f"(methods {member_cov['matchedMethods']}/{member_cov['mojangMethodRows']}, "
+        f"fields {member_cov['matchedFields']}/{member_cov['mojangFieldRows']}); "
+        f"Yarn {canon_yarn}, Mojang client mappings {canon_client.name}"
+    )
+
+    for host_mc in hosts:
+        build_host(repo, host_mc, (canon_classes, canon_members, canon_yarn), not args.no_demos)
     return 0
 
 
@@ -641,7 +808,7 @@ DEMOS = [
 ]
 
 
-def build_demo_mod(demo: dict, work: Path, out_dir: Path) -> None:
+def build_demo_mod(demo: dict, work: Path, out_dir: Path, repo: Path) -> None:
     """Compiles a tiny 'legacy Forge mod' jar: probes compiled against old-version stub classes, mcmod.info, probe list."""
     import json
 
@@ -670,7 +837,7 @@ def build_demo_mod(demo: dict, work: Path, out_dir: Path) -> None:
             if any(rel == stub + ".class" or rel.startswith(stub + "$") for stub in stub_classes):
                 continue  # the stub was only there so javac had a type to compile against
             z.write(path, rel)
-    print("demo legacy mod:", jar_path.relative_to(out_dir.parents[1]), f"({jar_path.stat().st_size} bytes)")
+    print("demo legacy mod:", jar_path.relative_to(repo), f"({jar_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

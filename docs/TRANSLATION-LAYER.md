@@ -14,10 +14,10 @@
 
 - **① 别名 → 规范名**：`SingleClassRule`。每个类只有一个身份（规范名），各版本里的写法都是它的别名；没有规则行
   的类就是恒等别名（规范名 = 原名）。
-- **② 规范名 → 加载器名字**：`HostBinding`。每个宿主一个实现；今天有 NeoForge 1.21.1（`neoForge1211`）和
-  Fabric 1.21.1（`fabric1211`，独立模组 `fabric-1.21.1/`，preLaunch 入口）两个。
+- **② 规范名 → 加载器名字**：`HostBinding`。每个模组加载器一个实现；今天有 NeoForge 1.21.1（`neoForge1211`）和
+  Fabric（`fabric(Map)`，独立模组 `fabric/`，preLaunch 入口；同一份源码按宿主 Minecraft 版本出 jar：1.21.1、1.21.11）。
 - **加载时机**：NeoForge 端在 `LegacyModLocator.findCandidates(...)` 开头调用 `TranslationLayer.load()`（游戏加载、
-  模组发现之前）；Fabric 端在 `Fabric1211PreLaunch.onPreLaunch()` 里调 `Fabric1211TranslationLayer.load()`。
+  模组发现之前）；Fabric 端在 `FabricPreLaunch.onPreLaunch()` 里调 `FabricTranslationLayer.load()`。
   两者都是一次构造、之后只读，所有翻译 pass 以后查同一个实例，不再各读各的版本表。
 
 ## 2. 为什么改掉双 hub
@@ -101,46 +101,47 @@
 | `RuleVersions.java` | 38 个版本的先后序（`LegacyVersion` 的 23 个 id + 源版本别名 `1.9`，共 24 个 legacy 项；14 个 modern 宿主 1.21.1 → 26.3）；`MODERN_ERA = 1.13.2` |
 | `SingleClassRule.java` | **单一规则**：别名索引 + Identity（并查集 + 同时代同名归并）；`canonicalOf` / `identityOf` / `aliasAt` |
 | `ClassRuleSources.java` | 读 `legacy/<v>/notch.txt`、`flat-names.tsv`、`class-renames.tsv`、`mc-classes.tsv` 归一成 `Rename` 与 `Redirect` |
-| `HostBinding.java` | 第二段：规范名 → 加载器名字；`neoForge1211(Redirects)` 与 `fabric1211(Map)`（规范名查 1.21.1 Mojang→intermediary 表）两个实现 |
+| `HostBinding.java` | 第二段：规范名 → 加载器名字；`neoForge1211(Redirects)` 与 `fabric(Map)`（规范名查 jar 内宿主版的 canonical → intermediary 表；`fabric1211` 是同一实现的 1.21.1 名字）两个实现 |
 | `TranslationLayer.java` | 加载期入口：`load()`（DCL，线程安全）/ `loaded()` / `translate(版本, 类名)` / `canonical(版本, 类名)`；`build(Sources, HostBinding)` 给其他宿主（Fabric）用 |
 | `RuleSelfCheck.java` | 自检 main：打印身份/别名统计，跑 11 条翻译用例 + canonical 腿，失败退出码 1 |
 
 对既有代码只动一行：`LegacyModLocator.findCandidates(...)` 开头加 `TranslationLayer.load();`。
 **没有**改动 `LegacyRemapper` 等翻译 pass（Slice 2 才接）。
 
-Fabric 1.21.1 模组（`fabric-1.21.1/` + `tools/fabric-1.21.1/build_fabric.py` + `smoke_server.py`）：
+Fabric 模组（`fabric/src/main/java` 共享源码 + `fabric/hosts/<mc>/fabric.mod.json` 每宿主元数据 + `tools/fabric/build_fabric.py` + `smoke_server.py`；同一份源码出 1.21.1 与 1.21.11 两个 jar，`build_fabric.py --mc <mc>`）：
 
 ```
-Fabric Loader → preLaunch 入口 Fabric1211PreLaunch.onPreLaunch()
-             → Fabric1211TranslationLayer.load()
+Fabric Loader → preLaunch 入口 FabricPreLaunch.onPreLaunch()
+             → FabricTranslationLayer.load()
                   ClassRuleSources.loadAll() → SingleClassRule（与 NeoForge 同一份）
-                  HostBinding.fabric1211(Fabric1211Names.load())   ← jar 内 1.21.1-intermediary.tsv（构建时生成）
-             → Fabric1211LegacyMods.serveAll(gameDir, layer)        ← 翻译管线（类名）
+                  HostBinding.fabric(FabricHostNames.load())        ← jar 内 host-intermediary.tsv（构建时按宿主版生成）
+             → FabricLegacyMods.serveAll(gameDir, layer)        ← 翻译管线（类名）
                   mods/ 里带 mcmod.info、无 fabric.mod.json 的 jar → 读 mcversion（源版本）
                   ClassFileRemapper：常量池类引用 / 描述符 走 layer.translate(mcversion, 类名)
                   写 .legacyconnector-fabric/remapped/<jar>-<mcversion>-remapped.jar
                   FabricLauncher.addToClassPath(jar) + Knot.addUrlFwd(url) → 挂上游戏类加载器
-Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打印服务结果
-             → Fabric1211ForgeLifecycle.run(gameDir, served)         ← 找 @Mod 类：无参构造 → @Mod.EventHandler(preInit>init>postInit)
+Fabric Loader → main 入口 FabricMod.onInitialize()               ← 打印服务结果
+             → FabricForgeLifecycle.run(gameDir, served)         ← 找 @Mod 类：无参构造 → @Mod.EventHandler(preInit>init>postInit)
                                                                         （事件对象/ModMetadata：net.minecraftforge.fml.common 最小 shim）
              → probe.txt 自测
 ```
 
 | 文件 | 职责 |
 |---|---|
-| `fabric-1.21.1/src/main/resources/fabric.mod.json` | id `legacyconnector-fabric`，`entrypoints.preLaunch` + `main`，`minecraft ~1.21.1`，`java >=21` |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211PreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：加载翻译层、调 `Fabric1211LegacyMods.serveAll` |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211TranslationLayer.java` | 用 Fabric 绑定构建 `TranslationLayer`，单例（DCL） |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Names.java` | 读 `legacyconnector/fabric/1.21.1-intermediary.tsv`（8,262 个类） |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211LegacyMods.java` | legacy Forge 模组发现（`mcmod.info` 的 `mcversion`）、重映射 jar、挂 Knot 类加载器 |
-| `fabric-1.21.1/src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写：`CONSTANT_Class` 名、`NameAndType`/`MethodType` 描述符；无 ASM |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211Mod.java` | `ModInitializer`：打印服务的 legacy 模组、跑 Forge 生命周期、跑 `META-INF/legacyconnector/probe.txt` 自测行 |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211ForgeLifecycle.java` | 找服务过的 legacy jar 里的 `@Mod` 类：无参构造实例，按 Forge 顺序调 `@Mod.EventHandler`（preInit / init / postInit） |
-| `fabric-1.21.1/src/main/java/net/minecraftforge/fml/common/Mod.java`、`ModMetadata.java`、`event/FML*.java` | Forge 1.12.2 最小 shim：`@Mod`（含 `@EventHandler`）、`ModMetadata`、三个生命周期事件 |
-| `fabric-1.21.1/src/main/java/net/minecraftforge/common/MinecraftForge.java`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable}.java` | 最小主事件总线 shim：`EVENT_BUS.register/unregister/post` + `@SubscribeEvent`；`Event` 取消/结果、`@Cancelable` |
-| `fabric-1.21.1/src/main/java/.../fabric/Fabric1211SelfCheck.java` | 无头自检（11 条翻译 + 3 条回退） |
-| `tools/fabric-1.21.1/build_fabric.py` | 下载 → 生成 Mojang→intermediary 表 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
-| `tools/fabric-1.21.1/smoke_server.py` | 真实 Fabric 1.21.1 服务端冒烟测试（官方服务端安装器 + 离线平坦世界） |
+| `fabric/hosts/<mc>/fabric.mod.json` | 每宿主元数据：id `legacyconnector-fabric`，`entrypoints.preLaunch` + `main`，`minecraft ~<mc>`，`java >=21`（`1.21.1/` 与 `1.21.11/` 两份） |
+| `fabric/src/main/java/.../fabric/FabricPreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：加载翻译层、调 `FabricLegacyMods.serveAll` |
+| `fabric/src/main/java/.../fabric/FabricTranslationLayer.java` | 用 Fabric 绑定构建 `TranslationLayer`，单例（DCL） |
+| `fabric/src/main/java/.../fabric/FabricHostNames.java` | 读 `legacyconnector/fabric/host.txt`（宿主版本）与 `host-intermediary.tsv`（canonical 1.21.1 Mojang → 宿主 intermediary：1.21.1 有 8,262 行，1.21.11 过滤后 7,710 行） |
+| `fabric/src/main/java/.../fabric/FabricLegacyMods.java` | legacy Forge 模组发现（`mcmod.info` 的 `mcversion`）、重映射 jar、挂 Knot 类加载器 |
+| `fabric/src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写：`CONSTANT_Class` 名、`NameAndType`/`MethodType` 描述符；无 ASM |
+| `fabric/src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务的 legacy 模组、跑 Forge 生命周期、跑 `META-INF/legacyconnector/probe.txt` 自测行 |
+| `fabric/src/main/java/.../fabric/FabricForgeLifecycle.java` | 找服务过的 legacy jar 里的 `@Mod` 类：无参构造实例，按 Forge 顺序调 `@Mod.EventHandler`（preInit / init / postInit） |
+| `fabric/src/main/java/net/minecraftforge/fml/common/Mod.java`、`ModMetadata.java`、`event/FML*.java` | Forge 1.12.2 最小 shim：`@Mod`（含 `@EventHandler`）、`ModMetadata`、三个生命周期事件 |
+| `fabric/src/main/java/net/minecraftforge/common/MinecraftForge.java`、`fml/common/eventhandler/{Event,EventBus,SubscribeEvent,Cancelable}.java` | 最小主事件总线 shim：`EVENT_BUS.register/unregister/post` + `@SubscribeEvent`；`Event` 取消/结果、`@Cancelable` |
+| `fabric/src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 3 条成员名，每个宿主 jar 各跑一遍） |
+| `fabric/src/main/java/.../fabric/FabricHostMembers.java` | 成员名翻译：SRG → Mojang 1.14.4（提交表）→ 宿主 intermediary 成员名（`host-intermediary-members.tsv`：1.21.1 有 62,538 行，1.21.11 过滤后 53,382 行） |
+| `tools/fabric/build_fabric.py` | 按宿主 `--mc`：取 canonical 1.21.1 表 → 按宿主 Yarn intermediary 宇宙过滤 → 编译 → 打 `fabric/build/legacyconnector-fabric-<mc>-0.1.0.jar` → 自检 → 演示 legacy mod jar |
+| `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试，`--mc <mc>`（官方服务端安装器 + 离线平坦世界；`build/fabric-server-test-<mc>/`） |
 
 ## 6. 验证（做了什么、没做什么）
 
@@ -152,14 +153,14 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
         loader/src/main/java/org/kylebeep/legacyconnector/loader/rule/*.java
   java -cp out:loader/src/main/resources org.kylebeep.legacyconnector.loader.rule.RuleSelfCheck
   ```
-- **做了（Fabric 1.21.1）**：`python3 tools/fabric-1.21.1/build_fabric.py` 通过：8,262 个类的
+- **做了（Fabric 1.21.1）**：`python3 tools/fabric/build_fabric.py` 通过：8,262 个类的
   `1.21.1 Mojang → intermediary` 表（Mojang client mappings 与 Yarn 1.21.1+build.3 mergedv2 按 official 名连接，无冲突）；
   对 fabric-loader 0.20.1 API 编译通过；产出 976 KiB 的 `legacyconnector-fabric-1.21.1-0.1.0.jar`；jar 内
-  `Fabric1211SelfCheck: ok (11 translations + 3 fallbacks)`（如 1.21.1/1.20.1/1.13.2 `Block` → `net/minecraft/class_2248`，
+  `FabricSelfCheck: ok (11 translations + 3 fallbacks)`（如 1.21.1/1.20.1/1.13.2 `Block` → `net/minecraft/class_2248`，
   1.15.2 `Language` → `class_1077`，1.20.1 `BufferBuilder` → `class_287`；1.6.4 `Icon` → 规范名 `net/minecraft/util/IIcon` 回退；
-  1.12.2 `net/minecraft/block/Block` 规则断点保持原名）；把 fabric-loader jar 放进 classpath 时 `Fabric1211PreLaunch`
+  1.12.2 `net/minecraft/block/Block` 规则断点保持原名）；把 fabric-loader jar 放进 classpath 时 `FabricPreLaunch`
   是 `PreLaunchEntrypoint` 实例，`onPreLaunch()` 正常执行并打印 4883 类 / 20758 别名统计。
-- **做了（Fabric 1.21.1 翻译管线 + 真服务端实跑，2026-12-26）**：`python3 tools/fabric-1.21.1/smoke_server.py`
+- **做了（Fabric 1.21.1 翻译管线 + 真服务端实跑，2026-12-26）**：`python3 tools/fabric/smoke_server.py`
   起真实 Fabric Loader 0.20.1 + MC 1.21.1 专用服务端（离线、平坦世界），`mods/` 放本模组 + 两个演示 legacy mod：
   - 1.20.1 演示（`Block`）→ `[legacyconnector-fabric] served legacydemoblock ... 1/1 classes remapped [on Knot classpath]`，
     探针 `demo.LegacyProbe#blockClassName -> net.minecraft.class_2248`；
@@ -169,7 +170,8 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
   - 服务端 `Done (1.308s)!`；重映射后常量池 `#7 = Class #22 // net/minecraft/class_2248`、`ldc #7`。
   - 1.12.2 Forge 风格演示（`@Mod(modid="forgedemo", mcversion="1.12.2")` + 3 个 `@Mod.EventHandler`）→ `forge lifecycle: forgedemo (demo.forgedemo.LegacyForgeDemo, version 1.2, mcversion 1.12.2): preInit>init>postInit (3 handlers)`，探针 `demo.forgedemo.LegacyForgeDemo#report -> modid=forgedemo lifecycle=preInit(Legacy Forge Demo)>init>postInit config=forgedemo.cfg bus=hello-bus`
     （preInit 里 `MinecraftForge.EVENT_BUS.register(this)`，init 里 `post(new PingEvent("hello-bus"))`，`@SubscribeEvent` 收到 → 最小主事件总线 shim 通过）。
-  注意：成员名（SRG/MCP）未接；Forge API 只有最小生命周期 shim（无事件总线 / 注册表 / 网络 / sided proxy）；1.12.2 → 1.13.2 类名别名边界仍缺，所以完整 1.12.2 Forge 模组还不能在 Fabric 上跑。
+  - 同日后续补齐：成员名（SRG → Mojang → intermediary）、@SidedProxy / @Mod.EventBusSubscriber / 事件优先级、注册表 / 网络 shim（见本文末尾两节）；
+    真服务端 `smoke_server.py` 现在校验 15 项（含成员名探针 `floor(2.9)=2` 与 Forge 报告行），1.21.1 与 1.21.11 两个宿主都全过。
 - **没做**：`tools/dev/gate.sh` 仍跑不了（4 GiB 云主机在 NeoForm `decompile` 整机重启，见 ROADMAP Phase 0），
   所以整模块 `compileJava` 与 `LegacyModLocator` 那一行没有过 Gradle 编译；但那一行只是调用本包 `load()`，
   本包只用 `LegacyVersion` + JDK，已独立编译验证。
@@ -193,7 +195,7 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
   `fml/common/eventhandler/EventPriority.java` 新增；`Mod.java` 加嵌套注解 `Mod.EventBusSubscriber`。
 - `EventBus` 重写：监听器可以是对象（实例方法）或 `Class`（静态方法）；按 `EventPriority.ordinal()` 升序（HIGHEST 先）调用；
   事件被取消后只调用 `receiveCanceled() == true` 的处理器；单参数且 `param.isInstance(event)` 才算匹配。
-- `Fabric1211ForgeLifecycle.run`：先在 `MinecraftForge.EVENT_BUS` 注册所有 `@Mod.EventBusSubscriber` 类（在 `@Mod` 实例之前），
+- `FabricForgeLifecycle.run`：先在 `MinecraftForge.EVENT_BUS` 注册所有 `@Mod.EventBusSubscriber` 类（在 `@Mod` 实例之前），
   再对每个 `@Mod` 类注入 `@SidedProxy` 字段（`FMLCommonHandler.instance().getSide()` 为 SERVER 时用 `serverSide`），
   然后 preInit → init → postInit。
 - 真实 Fabric 1.21.1 服务端实跑：`forge lifecycle: forgedemo ... (3 handlers, 1 proxy fields on SERVER)`、
@@ -206,11 +208,11 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
 | 表 | 资源位置 | 键 → 值 | 来源 |
 |---|---|---|---|
 | SRG → Mojang 成员名 | `legacyconnector/forward/1.12.2/srg-mojang.tsv`（提交，29,537 行） | `func_77973_b` → `getItem` | `tools/compat/srg_mojang.py`：MCPConfig 1.14.4 `joined.tsrg` + Mojang 1.14.4 `client.txt` 按 obf owner/name/desc 连接 |
-| Mojang → intermediary 成员名 | `legacyconnector/fabric/1.21.1-intermediary-members.tsv`（构建期生成，62,538 行） | `net/minecraft/world/item/ItemStack\|getItem\|()L...Item;` → `method_7909` | `tools/compat/mojang_intermediary.py`：Mojang 1.21.1 `client.txt` + Yarn 1.21.1 mergedv2 按 obf owner/name/desc 连接 |
+| Mojang → intermediary 成员名 | `legacyconnector/fabric/host-intermediary-members.tsv`（构建期生成，62,538 行） | `net/minecraft/world/item/ItemStack\|getItem\|()L...Item;` → `method_7909` | `tools/compat/mojang_intermediary.py`：Mojang 1.21.1 `client.txt` + Yarn 1.21.1 mergedv2 按 obf owner/name/desc 连接 |
 
 - `ClassFileRemapper` 增加 owner 感知的成员名改写：`Fieldref`/`Methodref`/`InterfaceMethodref` 的 `NameAndType`
   被多个 owner 共享时**按引用复制**（不原地改共享项）；`InvokeDynamic` 与 `Signature` 仍不改。
-- `Fabric1211Members.remapMember(sourceVer, owner, name, desc)`：先 `owner/desc` 走 `layer.canonical` 规范到 1.21.1 Mojang，
+- `FabricHostMembers.remapMember(sourceVer, owner, name, desc)`：先 `owner/desc` 走 `layer.canonical` 规范到 1.21.1 Mojang，
   再 `SRG 名 → Mojang 名`（冲突 id 用 `id@canonicalOwner` 行）、`Mojang owner|name|desc → intermediary 名`。
 - 自检新增 3 项：`getItem`（`func_77973_b` → `method_7909`）、`floor`（`func_76128_c` → `method_15357`）、
   `count`（`field_77994_a` → `field_8031`）。
@@ -219,3 +221,48 @@ Fabric Loader → main 入口 Fabric1211Mod.onInitialize()               ← 打
 
 **已知边界**：第一条腿给出的是 1.14.4 Mojang 名，所以 1.14.4 之后 Mojang 改名的成员（少数）仍按旧名解析、
 保持不翻译；1.14.4 → 1.21.1 成员改名链与那约 799 个 1.12.2 有、1.14.4 已删的类同属后续工作。
+
+## Fabric 多宿主：同一份源码出 1.21.1 与 1.21.11 两个 jar
+
+`fabric/` 不再写死宿主版本。目录：
+
+```
+fabric/src/main/java/...                共享源码（FabricPreLaunch / FabricMod / FabricLegacyMods / FabricHostNames /
+                                        FabricHostMembers / FabricTranslationLayer / FabricForgeLifecycle /
+                                        FabricSelfCheck / ClassFileRemapper + net.minecraftforge.* shim）
+fabric/hosts/1.21.1/fabric.mod.json     宿主 1.21.1 的模组元数据（version 1.21.1-0.1.0，minecraft ~1.21.1）
+fabric/hosts/1.21.11/fabric.mod.json    宿主 1.21.11 的模组元数据（version 1.21.11-0.1.0，minecraft ~1.21.11）
+fabric/build/legacyconnector-fabric-1.21.1-0.1.0.jar
+fabric/build/legacyconnector-fabric-1.21.11-0.1.0.jar
+tools/fabric/build_fabric.py            --mc <mc>（可多次；默认 1.21.1 与 1.21.11）
+tools/fabric/smoke_server.py            --mc <mc>（默认 1.21.1；服务端目录 build/fabric-server-test-<mc>/）
+```
+
+**为什么能一份源码通吃**：intermediary 名是 Fabric 生产环境里跨 Minecraft 版本稳定的身份（`class_2248` 永远是 Block，
+`method_7909` 永远是 ItemStack.getItem，`field_8031` 永远是 count）。所以 canonical 名空间固定为 1.21.1 Mojang 名，
+每个宿主 jar 只带「canonical → 宿主 intermediary」两张表（类 + 成员），由构建期用宿主版的 Yarn mergedv2 过滤 canonical 表得到：
+
+| 表 | 1.21.1 宿主 | 1.21.11 宿主 | 规则 |
+|---|---|---|---|
+| `legacyconnector/fabric/host-intermediary.tsv`（canonical 类 → intermediary） | 8,262 行（全保留） | 7,710 行（丢 552） | 保留行：intermediary 类名仍在宿主 Yarn 的类表里 |
+| `legacyconnector/fabric/host-intermediary-members.tsv`（canonical `owner\|name\|desc` → intermediary 成员名） | 62,538 行（全保留） | 53,382 行（2404 条 owner 已删、6752 条成员消失/改形） | 保留行：`interOwner\|interName\|interDesc` 仍在宿主成员表里（desc 先经 canonical 类表改写成 intermediary 再比） |
+| `legacyconnector/fabric/host.txt` | `1.21.1` | `1.21.11` | 运行时日志 / 自检读它打出宿主版本 |
+
+过滤在 `tools/fabric/build_fabric.py`：`build_canonical_tables`（Mojang 1.21.1 client.txt + Yarn 1.21.1 → canonical 类/成员表，结果与 1.21.1 宿主表相同）
+→ `host_universe`（宿主 Yarn tiny：类集合 + `interOwner|interName|interDesc` 集合；tiny 成员行的描述符是 official 命名空间，须先经该版 tiny 的 official→intermediary 类表改写）
+→ `filter_to_host`。被丢的行运行时查不到，翻译层回退原名（不猜）。
+
+**真机验证（2026-12-26）**：
+
+- `python3 tools/fabric/build_fabric.py`（JAVA_HOME=JDK 21）：
+  - `[1.21.1] host tables: classes 8262/8262 (0 not in host), members 62538/62538 ...; host Yarn 1.21.1+build.3` → `fabric/build/legacyconnector-fabric-1.21.1-0.1.0.jar`（2100 KiB），自检 `fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks + 3 members)`
+  - `[1.21.11] host tables: classes 7710/8262 (552 not in host), members 53382/62538 (2404 owner gone, 6752 member gone/shaped); host Yarn 1.21.11+build.6` → `fabric/build/legacyconnector-fabric-1.21.11-0.1.0.jar`（1978 KiB），自检 `fabric 1.21.11 self-check: ok (14 translations + 2 fallbacks + 3 members)`
+- `python3 tools/fabric/smoke_server.py --mc 1.21.11`：真实 Fabric Loader 0.20.1 + MC 1.21.11 专用服务端，15 项全过：
+  日志 `Loading 5 mods: - legacyconnector-fabric 1.21.11-0.1.0`、`translation layer loaded at preLaunch: single class rule 5899 classes ...; host Fabric 1.21.11 (intermediary)`、
+  `member translation: 29537 SRG -> Mojang rows, 53382 Mojang -> intermediary rows`、5 个演示模组（1.20.1 Block、1.15.2 UseOnContext、1.12.2 ItemStack、1.12.2 成员名 `MathHelper.floor`、1.12.2 Forge `@Mod` 生命周期/事件总线/注册表/网络）
+  全部被服务并探针返回 `net.minecraft.class_2248` / `class_1838` / `class_1799` / `floor(2.9)=2` / `modid=forgedemo ... registry=forgedemo:test_entry netMsgs=1`。
+- `python3 tools/fabric/smoke_server.py --mc 1.21.1` 回归同样 15 项全过。
+
+**边界（如实）**：1.21.11 宿主下，1.21.1 有而 1.21.11 没有的 552 个类、9,156 条成员（owner 已删或成员消失/改形）只能回退原名，需要后续的 stand-in/迁移层；
+1.14.4 → 1.21.1 成员改名链未做；客户端 / mixin 未做；Forge 真实注册（方块/物品/实体）未做；新宿主（1.21.2 … 26.3）只需加 `fabric/hosts/<mc>/fabric.mod.json` 并 `--mc` 即可出 jar，
+前提是该版本的 Yarn mergedv2 在 maven 上存在。

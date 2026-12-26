@@ -15,19 +15,19 @@ import net.fabricmc.loader.api.FabricLoader;
  * {@code META-INF/legacyconnector/probe.txt} in the legacy jar: one
  * {@code fully.qualified.ClassName#staticNoArgMethod} per line; the method's return value is printed).
  */
-public final class Fabric1211Mod implements ModInitializer {
+public final class FabricMod implements ModInitializer {
     @Override
     public void onInitialize() {
-        List<Fabric1211LegacyMods.Served> served = Fabric1211LegacyMods.served();
-        Fabric1211LegacyMods.log("game init: " + served.size() + " legacy mod(s) served by the translation layer");
-        int started = Fabric1211ForgeLifecycle.run(FabricLoader.getInstance().getGameDir(), served);
-        Fabric1211LegacyMods.log("forge lifecycle: " + started + " mod(s) started");
-        for (Fabric1211LegacyMods.Served item : served) runProbes(item);
+        List<FabricLegacyMods.Served> served = FabricLegacyMods.served();
+        FabricLegacyMods.log("game init: " + served.size() + " legacy mod(s) served by the translation layer");
+        int started = FabricForgeLifecycle.run(FabricLoader.getInstance().getGameDir(), served);
+        FabricLegacyMods.log("forge lifecycle: " + started + " mod(s) started");
+        for (FabricLegacyMods.Served item : served) runProbes(item);
     }
 
-    private static void runProbes(Fabric1211LegacyMods.Served served) {
+    private static void runProbes(FabricLegacyMods.Served served) {
         try (ZipFile zip = new ZipFile(served.remappedJar().toFile())) {
-            ZipEntry entry = zip.getEntry(Fabric1211LegacyMods.PROBE_RESOURCE);
+            ZipEntry entry = zip.getEntry(FabricLegacyMods.PROBE_RESOURCE);
             if (entry == null) return;
             String text;
             try (InputStream in = zip.getInputStream(entry)) {
@@ -43,17 +43,17 @@ public final class Fabric1211Mod implements ModInitializer {
                 try {
                     Class<?> type = Class.forName(className);
                     Object result = type.getMethod(methodName).invoke(null);
-                    Fabric1211LegacyMods.log("probe " + line + " -> " + result);
+                    FabricLegacyMods.log("probe " + line + " -> " + result);
                 } catch (Throwable t) {
                     Throwable cause = t;
                     while (cause.getClass().getName().equals("java.lang.reflect.InvocationTargetException") && cause.getCause() != null) {
                         cause = cause.getCause();
                     }
-                    Fabric1211LegacyMods.log("probe " + line + " FAILED: " + cause);
+                    FabricLegacyMods.log("probe " + line + " FAILED: " + cause);
                 }
             }
         } catch (Throwable t) {
-            Fabric1211LegacyMods.log("probe read failed for " + served.mod().modId() + ": " + t);
+            FabricLegacyMods.log("probe read failed for " + served.mod().modId() + ": " + t);
         }
     }
 }

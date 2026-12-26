@@ -20,26 +20,28 @@ import org.kylebeep.legacyconnector.loader.rule.TranslationLayer;
  *   <li>{@code legacyconnector/forward/1.12.2/srg-mojang.tsv} (committed) - SRG id -> Mojang 1.14.4
  *       member name, generated from MCPConfig 1.14.4's {@code joined.tsrg} and Mojang's 1.14.4
  *       {@code client.txt}.</li>
- *   <li>{@code legacyconnector/fabric/1.21.1-intermediary-members.tsv} (generated at build time) -
- *       {@code MojangOwner|MojangName|MojangDescriptor} -> intermediary member name, generated from
- *       Mojang's 1.21.1 {@code client.txt} and Yarn's 1.21.1 merged mappings.</li>
+ *   <li>{@code legacyconnector/fabric/host-intermediary-members.tsv} (generated at build time) -
+ *       canonical 1.21.1 {@code MojangOwner|MojangName|MojangDescriptor} -> intermediary member name,
+ *       generated from Mojang's 1.21.1 {@code client.txt} and Yarn's 1.21.1 merged mappings, then
+ *       filtered to the members the host version still has (same intermediary owner, member name and
+ *       intermediary descriptor; see {@link FabricHostNames} for the host version the jar was built for).</li>
  * </ol>
  *
  * <p>Known boundary: the first leg yields the 1.14.4 Mojang name. A member Mojang renamed after 1.14.4
  * (a minority) resolves under its old name and so is left untranslated; chaining 1.14.4 -> 1.21.1 member
  * renames is future work, alongside the ~799 1.12.2 classes 1.14.4 no longer has.</p>
  */
-public final class Fabric1211Members {
+public final class FabricHostMembers {
     /** Classpath location of the committed SRG id -> Mojang member-name table. */
     public static final String SRG_RESOURCE = "legacyconnector/forward/1.12.2/srg-mojang.tsv";
-    /** Classpath location of the generated Mojang owner|name|descriptor -> intermediary table. */
-    public static final String INTERMEDIARY_RESOURCE = "legacyconnector/fabric/1.21.1-intermediary-members.tsv";
+    /** Classpath location of the generated canonical owner|name|descriptor -> intermediary table. */
+    public static final String INTERMEDIARY_RESOURCE = "legacyconnector/fabric/host-intermediary-members.tsv";
 
     private final Map<String, String> srgToMojang;
     private final Map<String, String> mojangToIntermediary;
     private final TranslationLayer layer;
 
-    private Fabric1211Members(Map<String, String> srgToMojang, Map<String, String> mojangToIntermediary,
+    private FabricHostMembers(Map<String, String> srgToMojang, Map<String, String> mojangToIntermediary,
             TranslationLayer layer) {
         this.srgToMojang = srgToMojang;
         this.mojangToIntermediary = mojangToIntermediary;
@@ -47,8 +49,8 @@ public final class Fabric1211Members {
     }
 
     /** Loads both member tables from the classpath. */
-    public static Fabric1211Members load(TranslationLayer layer) {
-        return new Fabric1211Members(loadTsv(SRG_RESOURCE), loadTsv(INTERMEDIARY_RESOURCE), layer);
+    public static FabricHostMembers load(TranslationLayer layer) {
+        return new FabricHostMembers(loadTsv(SRG_RESOURCE), loadTsv(INTERMEDIARY_RESOURCE), layer);
     }
 
     /**
@@ -78,7 +80,7 @@ public final class Fabric1211Members {
 
     private static Map<String, String> loadTsv(String resource) {
         Map<String, String> out = new HashMap<>();
-        try (InputStream in = Fabric1211Members.class.getClassLoader().getResourceAsStream(resource)) {
+        try (InputStream in = FabricHostMembers.class.getClassLoader().getResourceAsStream(resource)) {
             if (in == null) throw new IllegalStateException("Missing member table " + resource + " on the classpath");
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                 for (String line; (line = reader.readLine()) != null;) {
