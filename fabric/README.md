@@ -228,6 +228,37 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1 \
   离线未解析引用 2（`MobSpawnerBaseLogic.getEntityId()/getPos()`，1.21.1 `BaseSpawner` 已无这两个 getter）——只在其 `SpecialSpawn` 处理器真被调用时才会触发，宿主不派发生成事件。
 - 其余真实模组探针：Better Than Mending 6 → **3**（`ClientPlayerEntity` 的 `experienceLevel/totalExperience`、`getHeldItem` 经客户端继承链修好）、Jump Over Fences 4 → **1**（坐标 getter 修好，剩 `motionY`）、Mob Sunscreen 3 → **2**（`Entity.getPosition → blockPosition` 修好）。
 
+### 第三轮真实模组验收（第七轮）：钩子重定向 + 14 个 1.12.2 模组全量同挂
+
+第七轮新增**钩子重定向**（`invokevirtual/invokespecial/invokeinterface` 与 `getfield/getstatic/putfield/putstatic` 等长改写为 `invokestatic LegacyHooks.*`，共 33 条规则）、
+描述符级 `IForgeRegistryEntry$Impl → Object` 擦除、字段→getter 补行（`RangedAttribute.maxValue/minValue`）、签名 jar 去签名、mcmod.info 无 mcversion/占位符兜底，
+以及专用服务端对纯客户端模组（缺失 `class_310/437/638/3042`）的显式跳过。真实 **Fabric 1.21.1 与 1.21.11** 服务端 14 个真实 1.12.2 Forge 模组全量同挂均 `smoke test: ok`：
+
+```
+JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1 \
+    --extra-jar /tmp/realmods/ageing-spawners.jar --extra-jar /tmp/realmods/ai-improvements.jar \
+    --extra-jar /tmp/realmods/attributefix.jar --extra-jar /tmp/realmods/bad-mobs.jar \
+    --extra-jar /tmp/realmods/better-than-mending.jar --extra-jar /tmp/realmods/clear-water.jar \
+    --extra-jar /tmp/realmods/clumps.jar --extra-jar /tmp/realmods/enchantment-descriptions.jar \
+    --extra-jar /tmp/realmods/jump-over-fences.jar --extra-jar /tmp/realmods/lmd.jar \
+    --extra-jar /tmp/realmods/map-tooltip.jar --extra-jar /tmp/realmods/mob-sunscreen.jar \
+    --extra-jar /tmp/realmods/nmpr.jar --extra-jar /tmp/realmods/particle-culling.jar
+# 1.21.11 同样通过（--mc 1.21.11）
+```
+
+| 真实 1.12.2 模组 | 1.21.1 / 1.21.11 结果 |
+|---|---|
+| Ageing Spawners、AI Improvements、Clear Water、Clumps、Jump Over Fences、Mob Sunscreen、NoPoisonRegen、Particle Culling | 完整生命周期 `preInit>init>postInit`（各模组阶段按自身 handler 数） |
+| AttributeFix 1.0.12 | `preInit` 通过（`Attributes` 常量 get 钩子 + `RangedAttribute` 字段 getter/put 钩子 + `Configuration.hasCategory/getFloat`） |
+| Bad Mobs 1.1.40 | `preInit>postInit` 通过（旧包名 `fml.common.registry.ForgeRegistries` 别名） |
+| Better Than Mending 1.1.2 | `preInit>init>postInit` 通过（`IThreadListener.addScheduledTask` invokeinterface 钩子；`PlayerInteractEvent$RightClickItem` 监听注册） |
+| Map Tooltip 1.0 | 生命周期通过（0 handler）；客户端 `Tooltip` 监听器因 `ClientLevel` 在专用服务端 skip |
+| Enchantment Descriptions 1.1.20 | 描述符 Impl 擦除修掉 VerifyError；专用服务端显式跳过（`TooltipHandler.<clinit>` 需 `Minecraft`=class_310） |
+| Let Me Despawn 1.0 | 专用服务端显式跳过（缺 Mixin 警告 GUI 需 `Screen`=class_437；本移植层不含 Forge Mixin） |
+
+构建自检输出：`fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks + 20 members + 3 field getters + 15 hook assertions, 33 hook rules)`（1.21.11：`2 field getters`）。
+纯客户端模组的实际工具提示/GUI 行为仍需在 Fabric 客户端实跑验证；本仓库当前只在专用服务端验收。
+
 ## 装法
 
 1. 对应宿主版本的 Fabric Loader（1.21.11 用 0.20.x）、Java 21。
@@ -262,15 +293,15 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricPreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：建翻译层、打宿主版本、调 `FabricLegacyMods.serveAll` |
 | `src/main/java/.../fabric/FabricTranslationLayer.java` | 用 `HostBinding.fabric` 构建 `TranslationLayer` 并单例持有（DCL） |
 | `src/main/java/.../fabric/FabricHostNames.java` | 读 `host.txt`（宿主版本）与 `host-intermediary.tsv`（canonical → 宿主 intermediary 类表） |
-| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员；`remapFieldGetter` 读 `forward/1.12.2/field-getters.tsv` 把宿主没有的字段读改到同值类型 getter |
+| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员；`remapFieldGetter` 读 `forward/1.12.2/field-getters.tsv` 把宿主没有的字段读改到同值类型 getter；`METHOD_HOOKS/FIELD_GET_HOOKS/FIELD_PUT_HOOKS` 33 条形状变更钩子（`hook()` 查表，支持 SRG 与 Forge MCP 名） |
 | `tools/compat/srg_canonical.py` | 生成 `srg-canonical.tsv`：SRG → 1.16.5/1.14.4 intermediary → canonical 1.21.1 Mojang 名（带 `@owner` 消歧与 1.14.4 回退；两趟解析 client.txt） |
 | `tools/compat/host_supers.py` | 生成 `fabric/host-supers.tsv`：读 1.21.1 服务端 jar + 客户端 jar（做额外 jar 参数传入）类头 + Mojang client mappings + Yarn，写出 8,262 个 canonical 类 → 直接超类/接口 |
 | `src/main/java/.../fabric/FabricLegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射 jar（类 + 成员）、挂 Knot 类加载器 |
-| `src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符；类自身 field/method 描述符；owner 感知的成员名替换，按引用复制 NameAndType）；`ConstructorRedirect` 回调做 `new X; dup; ...; invokespecial X.<init>` → `nop; nop; ...; invokestatic 工厂` 的等长改写（直线与分支参数都支持，分支时同步改写 `StackMapTable` 并重建 `Code` 属性）；`FieldGetterRedirect` 把 `getfield/getstatic` 原地改成 `invokevirtual/invokestatic`（追加 getter Methodref；等长、栈效果不变）；`OwnMethodRenamer` 改 `method_info.name_index` 让覆写生效，无 ASM 依赖 |
+| `src/main/java/.../fabric/ClassFileRemapper.java` | 纯 Java 类文件常量池重写（类引用 + 描述符；类自身 field/method 描述符；owner 感知的成员名替换，按引用复制 NameAndType）；`ConstructorRedirect` 回调做 `new X; dup; ...; invokespecial X.<init>` → `nop; nop; ...; invokestatic 工厂` 的等长改写（直线与分支参数都支持，分支时同步改写 `StackMapTable` 并重建 `Code` 属性）；`FieldGetterRedirect` 把 `getfield/getstatic` 原地改成 `invokevirtual/invokestatic`（追加 getter Methodref；等长、栈效果不变）；`OwnMethodRenamer` 改 `method_info.name_index` 让覆写生效；`HookRedirect` 把改形/被删成员调用原地改写为 `invokestatic LegacyHooks.*`（含 `invokeinterface` 5→3+2nop、`InterfaceMethodref`→`Methodref`、字段读写钩子）；独立 `descriptorMapper` 只擦除描述符里的 `IForgeRegistryEntry$Impl`，无 ASM 依赖 |
 | `src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
-| `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook |
+| `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook；生命周期抛客户端专属类缺失（class_310/437/638/3042）时记 `client-only on dedicated server, skipped at <phase>` 并继续 |
 | `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、注册表、网络），纯 JDK、与 MC 版本无关 |
-| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
+| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter + 15 条钩子断言、33 条钩子规则：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter、钩子路由；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
 | `tools/fabric/build_fabric.py` | 构建脚本：canonical 表 → 宿主过滤 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`；`--extra-jar PATH` 注入下载的真实旧版模组、`--expect TEXT` / `--expect-file PATH` 追加断言） |
 

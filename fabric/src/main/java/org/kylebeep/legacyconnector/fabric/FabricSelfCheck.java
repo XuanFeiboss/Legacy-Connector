@@ -124,6 +124,39 @@ public final class FabricSelfCheck {
         String[] noGetter = members.remapFieldGetter("1.12.2", "net/minecraft/entity/Entity", "field_70181_x", "D");
         if (noGetter != null) failures.add(new String[] {"no getter for Entity.motionY", "null", noGetter[0] + noGetter[1]});
 
+        // shape-change hooks: members whose host counterpart exists under another shape route through LegacyHooks
+        checkHook(members, failures, "method", "net/minecraft/util/math/MathHelper", "func_76133_a", "(D)F",
+                "sqrtD", "(D)F"); // Mth.sqrt(double) -> float Mth.sqrt(float)
+        checkHook(members, failures, "method", "net/minecraft/item/ItemStack", "func_82833_r", "()Ljava/lang/String;",
+                "itemDisplayName", "(Lnet/minecraft/class_1799;)Ljava/lang/String;"); // getDisplayName()String -> Component
+        checkHook(members, failures, "method", "net/minecraft/world/World", "func_72900_e",
+                "(Lnet/minecraft/entity/Entity;)V", "discard", "(Lnet/minecraft/class_1937;Lnet/minecraft/class_1297;)V");
+        checkHook(members, failures, "method", "net/minecraft/world/World", "func_175678_i",
+                "(Lnet/minecraft/util/math/BlockPos;)Z", "isBlockFullCube", "(Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;)Z");
+        checkHook(members, failures, "method", "net/minecraft/entity/EntityLiving", "func_70681_au", "()Ljava/util/Random;",
+                "entityRandom", "(Lnet/minecraft/class_1297;)Ljava/util/Random;"); // declared on Entity, named via Mob
+        checkHook(members, failures, "method", "net/minecraft/entity/Entity", "func_70015_d", "(I)V",
+                "setSecondsOnFire", "(Lnet/minecraft/class_1297;I)V");
+        checkHook(members, failures, "get", "net/minecraft/entity/Entity", "field_70159_w", "D",
+                "motionX", "(Lnet/minecraft/class_1297;)D");
+        checkHook(members, failures, "put", "net/minecraft/entity/Entity", "field_70181_x", "D",
+                "setMotionY", "(Lnet/minecraft/class_1297;D)V");
+        checkHook(members, failures, "put", "net/minecraft/entity/EntityLiving", "field_70165_t", "D",
+                "setX", "(Lnet/minecraft/class_1297;D)V"); // Entity.x write -> setPos (read stays a getter redirect)
+        checkHook(members, failures, "get", "net/minecraft/entity/Entity", "field_70146_Z", "Ljava/util/Random;",
+                "entityRandom", "(Lnet/minecraft/class_1297;)Ljava/util/Random;");
+        checkHook(members, failures, "method", "net/minecraft/util/IThreadListener", "func_152344_a",
+                "(Ljava/lang/Runnable;)Lcom/google/common/util/concurrent/ListenableFuture;",
+                "addScheduledTask", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/Object;");
+        checkHook(members, failures, "get", "net/minecraft/entity/SharedMonsterAttributes", "field_111267_a",
+                "Lnet/minecraft/entity/ai/attributes/IAttribute;", "attributeMaxHealth", "()Lnet/minecraft/class_1320;");
+        checkHook(members, failures, "method", "net/minecraft/entity/ai/attributes/RangedAttribute", "func_111108_a",
+                "()Ljava/lang/String;", "attributeName", "(Lnet/minecraft/class_1320;)Ljava/lang/String;");
+        checkHook(members, failures, "put", "net/minecraft/entity/ai/attributes/RangedAttribute", "field_111118_b", "D",
+                "setRangedAttributeMax", "(Lnet/minecraft/class_1320;D)V");
+        checkHook(members, failures, "method", "net/minecraftforge/registries/IForgeRegistryEntry$Impl", "getRegistryName",
+                "()Lnet/minecraft/util/ResourceLocation;", "registryNameOf", "(Ljava/lang/Object;)Lnet/minecraft/class_2960;");
+
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
                 System.out.println("FAIL " + failure[0] + " -> " + failure[2] + " (expected " + failure[1] + ")");
@@ -131,7 +164,17 @@ public final class FabricSelfCheck {
             System.exit(1);
         }
         System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 20 members + "
-                + (host1211 ? "2" : "3") + " field getters)");
+                + (host1211 ? "2" : "3") + " field getters + 15 hook assertions, " + members.hookRows() + " hook rules)");
+    }
+
+    private static void checkHook(FabricHostMembers members, List<String[]> failures, String kind, String owner,
+            String name, String desc, String expectedName, String expectedDesc) {
+        String[] actual = members.hook("1.12.2", kind, owner, name, desc);
+        if (actual == null || !FabricHostMembers.HOOK_CLASS.equals(actual[0]) || !expectedName.equals(actual[1])
+                || !expectedDesc.equals(actual[2])) {
+            failures.add(new String[] {kind + " hook " + owner + "#" + name + desc, expectedName + expectedDesc,
+                    actual == null ? "null" : actual[0] + "." + actual[1] + actual[2]});
+        }
     }
 
     private static void check(TranslationLayer layer, List<String[]> failures, String version, String name, String expected) {

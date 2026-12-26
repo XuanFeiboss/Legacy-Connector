@@ -31,4 +31,10 @@ public class FMLPreInitializationEvent extends FMLStateEvent {
     public File getModConfigurationDirectory() {
         return suggestedConfigurationFile == null ? null : suggestedConfigurationFile.getParentFile();
     }
+
+    /** Forge 1.12.2: a log4j2 logger named after the loading mod ({@code FMLPreInitializationEvent.getModLog()}). */
+    public org.apache.logging.log4j.Logger getModLog() {
+        String modId = getModMetadata() != null && getModMetadata().getModId() != null && !getModMetadata().getModId().isEmpty() ? getModMetadata().getModId() : "legacyconnector";
+        return org.apache.logging.log4j.LogManager.getLogger(modId);
+    }
 }

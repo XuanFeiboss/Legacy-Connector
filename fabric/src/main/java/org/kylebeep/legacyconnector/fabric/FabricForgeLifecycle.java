@@ -66,6 +66,7 @@ public final class FabricForgeLifecycle {
         ClassLoader loader = FabricForgeLifecycle.class.getClassLoader();
         List<Class<?>> types = new ArrayList<>();
         java.util.Map<Class<?>, File> sourceJars = new java.util.IdentityHashMap<>();
+        int skipped = 0;
         for (FabricLegacyMods.Served item : served) {
             File sourceJar = item.mod().jar().toFile();
             for (String className : classNames(item.remappedJar())) {
@@ -74,7 +75,11 @@ public final class FabricForgeLifecycle {
                     types.add(type);
                     sourceJars.put(type, sourceJar);
                 } catch (Throwable t) {
-                    // not loadable as a type (yet): skip; the probe of the mod shows the error
+                    // not loadable as a type (missing supertype / interface): skip; the mod may still start
+                    skipped++;
+                    if (skipped <= 20) {
+                        FabricLegacyMods.log("type not loadable: " + className + " (" + sourceJar.getName() + "): " + t);
+                    }
                 }
             }
         }
@@ -131,13 +136,35 @@ public final class FabricForgeLifecycle {
             }
             File config = gameDir.resolve("config").resolve(modId + ".cfg").toFile();
             List<String> stages = new ArrayList<>();
-            dispatch(handlers, instance, new FMLPreInitializationEvent(meta, config, sourceFile), "preInit", stages);
-            dispatch(handlers, instance, new FMLInitializationEvent(meta), "init", stages);
-            dispatch(handlers, instance, new FMLPostInitializationEvent(meta), "postInit", stages);
-            dispatch(handlers, instance, new FMLLoadCompleteEvent(meta), "loadComplete", stages);
-            dispatch(handlers, instance, new FMLServerAboutToStartEvent(meta), "serverAboutToStart", stages);
-            dispatch(handlers, instance, new FMLServerStartingEvent(meta), "serverStarting", stages);
-            dispatch(handlers, instance, new FMLServerStartedEvent(meta), "serverStarted", stages);
+            String phase = "preInit";
+            try {
+                dispatch(handlers, instance, new FMLPreInitializationEvent(meta, config, sourceFile), "preInit", stages);
+                phase = "init";
+                dispatch(handlers, instance, new FMLInitializationEvent(meta), "init", stages);
+                phase = "postInit";
+                dispatch(handlers, instance, new FMLPostInitializationEvent(meta), "postInit", stages);
+                phase = "loadComplete";
+                dispatch(handlers, instance, new FMLLoadCompleteEvent(meta), "loadComplete", stages);
+                phase = "serverAboutToStart";
+                dispatch(handlers, instance, new FMLServerAboutToStartEvent(meta), "serverAboutToStart", stages);
+                phase = "serverStarting";
+                dispatch(handlers, instance, new FMLServerStartingEvent(meta), "serverStarting", stages);
+                phase = "serverStarted";
+                dispatch(handlers, instance, new FMLServerStartedEvent(meta), "serverStarted", stages);
+            } catch (Throwable t) {
+                Throwable cause = unwrap(t);
+                String missing = clientOnlyMissing(cause);
+                if (missing != null) {
+                    // Dedicated server has no client classes (Minecraft, Screen, ClientLevel). A mod whose
+                    // server-unused handler path touches them (client tooltip handler, missing-Mixin warning
+                    // GUI) stops here; on a real client these branches would load normally.
+                    FabricLegacyMods.log("forge lifecycle: " + modId + " (" + type.getName() + ", version " + mod.version()
+                            + ", mcversion " + mod.mcversion() + "): client-only on dedicated server, skipped at "
+                            + phase + " (missing " + missing + "; ran " + String.join(">", stages) + ")");
+                    return true;
+                }
+                throw t;
+            }
             for (Method method : handlers) {
                 Class<?>[] parameters = method.getParameterTypes();
                 if (parameters.length == 1 && parameters[0].isAssignableFrom(FMLServerStoppingEvent.class)) {
@@ -153,11 +180,12 @@ public final class FabricForgeLifecycle {
                     + FMLCommonHandler.instance().getSide() + ")");
             return true;
         } catch (Throwable t) {
-            Throwable cause = t;
-            if (cause.getClass().getName().equals("java.lang.reflect.InvocationTargetException") && cause.getCause() != null) {
-                cause = cause.getCause();
-            }
+            Throwable cause = unwrap(t);
             FabricLegacyMods.log("forge lifecycle FAILED for " + modId + ": " + cause);
+            StackTraceElement[] trace = cause.getStackTrace();
+            for (int i = 0; i < Math.min(4, trace.length); i++) {
+                FabricLegacyMods.log("    at " + trace[i]);
+            }
             return false;
         }
     }
@@ -184,8 +212,18 @@ public final class FabricForgeLifecycle {
                 SidedProxy proxy = field.getAnnotation(SidedProxy.class);
                 if (proxy == null) continue;
                 String name = side == Side.CLIENT ? proxy.clientSide() : proxy.serverSide();
-                if (name.isEmpty()) continue;
-                Class<?> proxyType = Class.forName(name, true, type.getClassLoader());
+                if (name.isEmpty()) {
+                    // Forge 1.12.2 ProxyInjector default when the annotation names no class: the declaring
+                    // class plus $ClientProxy / $ServerProxy (Better Than Mending, ...).
+                    name = current.getName() + (side == Side.CLIENT ? "$ClientProxy" : "$ServerProxy");
+                }
+                Class<?> proxyType;
+                try {
+                    proxyType = Class.forName(name, true, type.getClassLoader());
+                } catch (ClassNotFoundException | NoClassDefFoundError e) {
+                    FabricLegacyMods.log("sided proxy class missing for " + current.getName() + "." + field.getName() + ": " + name);
+                    continue;
+                }
                 Constructor<?> constructor = proxyType.getDeclaredConstructor();
                 constructor.setAccessible(true);
                 field.setAccessible(true);
@@ -271,5 +309,33 @@ public final class FabricForgeLifecycle {
             FabricLegacyMods.log("cannot scan " + jar.getFileName() + " for @Mod classes: " + e);
         }
         return names;
+    }
+
+    /** Unwraps reflection wrappers (InvocationTargetException / ExceptionInInitializerError) to the real cause. */
+    private static Throwable unwrap(Throwable t) {
+        Throwable cause = t;
+        while (cause != null && (cause.getClass().getName().equals("java.lang.reflect.InvocationTargetException")
+                || cause instanceof ExceptionInInitializerError) && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause;
+    }
+
+    /** Host classes that only exist on a Fabric client (Minecraft, Screen, ClientLevel, KeyBinding). */
+    private static final java.util.Set<String> CLIENT_ONLY_HOST = java.util.Set.of(
+            "net.minecraft.class_310", "net.minecraft.class_437", "net.minecraft.class_638", "net.minecraft.class_3042");
+
+    /** The missing client-only class name when {@code t} is a client-class linkage error, else null. */
+    private static String clientOnlyMissing(Throwable t) {
+        for (Throwable cause = t; cause != null; cause = cause.getCause()) {
+            String name = null;
+            if (cause instanceof NoClassDefFoundError || cause instanceof ClassNotFoundException) {
+                name = cause.getMessage();
+            }
+            if (name == null) continue;
+            String dotted = name.replace('/', '.');
+            if (dotted.startsWith("net.minecraft.client.") || CLIENT_ONLY_HOST.contains(dotted)) return dotted;
+        }
+        return null;
     }
 }

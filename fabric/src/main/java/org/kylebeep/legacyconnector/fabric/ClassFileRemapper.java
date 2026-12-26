@@ -68,6 +68,23 @@ public final class ClassFileRemapper {
     }
 
     /**
+     * Maps a member whose 1.21.x shape no longer matches its 1.12.2 form (descriptor changed, method
+     * removed in favour of another API call, or a field replaced by getter/setter logic) to a static hook
+     * method on a bridge class. The call or field instruction is rewritten in place to
+     * {@code invokestatic hook(receiver?, value?)} in host name space: same instruction length, same stack
+     * effect, so branch offsets and stack map frames stay valid. Supports {@code invokevirtual} /
+     * {@code invokespecial} / {@code invokeinterface} (rewritten to {@code invokestatic} + two {@code nop}s,
+     * keeping its 5-byte length; the pool entry becomes a CONSTANT_Methodref of the hook class) and
+     * {@code getfield} / {@code getstatic} / {@code putfield} / {@code putstatic}. Returns
+     * {@code {hookClassInternalName, hookMethodName, hookMethodDescriptor}} already in host name space.
+     */
+    @FunctionalInterface
+    public interface HookRedirect {
+        /** {@code kind} is {@code "method"}, {@code "get"} or {@code "put"}; owner/name/desc are as written in the source class. */
+        String[] map(String kind, String owner, String name, String desc);
+    }
+
+    /**
      * Maps a method the legacy class declares itself to the host name it must carry to override a host
      * superclass method ({@code FixedEntityLookHelper.func_75649_a()V} -> {@code LookControl.tick()}), or
      * null to keep the declared name. Gets the declared name, declared descriptor and access flags.
@@ -122,6 +139,42 @@ public final class ClassFileRemapper {
             FieldGetterRedirect fieldGetters,
             OwnMethodRenamer ownMethods)
             throws IOException {
+        return remap(classBytes, classNameMapper, memberMapper, redirects, fieldGetters, ownMethods, null);
+    }
+
+    /**
+     * Full remap plus {@code hooks}: members whose host shape changed are routed through static hook
+     * methods (see {@link HookRedirect}).
+     */
+    public static byte[] remap(
+            byte[] classBytes,
+            UnaryOperator<String> classNameMapper,
+            MemberMapper memberMapper,
+            ConstructorRedirect redirects,
+            FieldGetterRedirect fieldGetters,
+            OwnMethodRenamer ownMethods,
+            HookRedirect hooks)
+            throws IOException {
+        return remap(classBytes, classNameMapper, null, memberMapper, redirects, fieldGetters, ownMethods, hooks);
+    }
+
+    /**
+     * Full remap with a separate {@code descriptorMapper} for class names that appear inside descriptors
+     * (method/field signatures and reference descriptors) while raw class references keep using
+     * {@code classNameMapper}. Used for a Forge type that legacy mods accept as a parameter but host
+     * classes do not extend ({@code IForgeRegistryEntry.Impl} in client helper method signatures), where
+     * erasing the parameter to {@code Object} avoids a VerifyError without rewriting {@code extends}.
+     */
+    public static byte[] remap(
+            byte[] classBytes,
+            UnaryOperator<String> classNameMapper,
+            UnaryOperator<String> descriptorMapper,
+            MemberMapper memberMapper,
+            ConstructorRedirect redirects,
+            FieldGetterRedirect fieldGetters,
+            OwnMethodRenamer ownMethods,
+            HookRedirect hooks)
+            throws IOException {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(classBytes));
         if (in.readInt() != 0xCAFEBABE) throw new IOException("not a class file");
         int minor = in.readUnsignedShort();
@@ -161,6 +214,8 @@ public final class ClassFileRemapper {
         // The class keeps the name of its jar entry: never map the class's own CONSTANT_Class.
         String ownName = utf8[a[((tail[2] & 0xff) << 8) | (tail[3] & 0xff)]];
         UnaryOperator<String> safe = name -> name.equals(ownName) ? name : classNameMapper.apply(name);
+        UnaryOperator<String> safeDesc = descriptorMapper == null ? safe
+                : name -> name.equals(ownName) ? name : descriptorMapper.apply(name);
 
         Map<String, Integer> utf8Index = new HashMap<>();
         for (int i = 1; i < count; i++) {
@@ -208,6 +263,48 @@ public final class ClassFileRemapper {
         }
         int[] getterRef = new int[count]; // Fieldref pool index -> appended Methodref pool index (0 = none)
 
+        // Pre-pass: members the host still has under another shape (changed descriptor / replaced API) that
+        // the hook table routes to a static hook method. Only refs the normal rename did not resolve (or a
+        // field write the getter redirect cannot cover) are considered.
+        String[][] methodHook = new String[count][];
+        String[][] fieldHookGet = new String[count][];
+        String[][] fieldHookPut = new String[count][];
+        boolean anyHook = false;
+        if (hooks != null) {
+            for (int i = 1; i < count; i++) {
+                int tag = tags[i];
+                if ((tag != 9 && tag != 10 && tag != 11) || memberName[i] != null) continue;
+                String owner = utf8[a[a[i]]];
+                int nat = b[i];
+                String name = utf8[a[nat]];
+                String desc = utf8[b[nat]];
+                if (tag != 9) {
+                    if ("<init>".equals(name)) continue;
+                    String[] h = hooks.map("method", owner, name, desc);
+                    if (h != null) {
+                        methodHook[i] = h;
+                        anyHook = true;
+                    }
+                } else {
+                    if (getterTarget[i] == null) {
+                        String[] h = hooks.map("get", owner, name, desc);
+                        if (h != null) {
+                            fieldHookGet[i] = h;
+                            anyHook = true;
+                        }
+                    }
+                    String[] h = hooks.map("put", owner, name, desc);
+                    if (h != null) {
+                        fieldHookPut[i] = h;
+                        anyHook = true;
+                    }
+                }
+            }
+        }
+        int[] getHookRef = new int[count]; // Fieldref index -> appended hook Methodref for getfield/getstatic
+        int[] putHookRef = new int[count]; // Fieldref index -> appended hook Methodref for putfield/putstatic
+        boolean[] methodHookCall = new boolean[count]; // Methodref index whose call site becomes invokestatic
+
         // Pre-pass: constructor calls the redirect maps ({@code <init>} refs). Recorded per Methodref.
         String[] redirectName = new String[count];
         String[] redirectDesc = new String[count];
@@ -229,16 +326,13 @@ public final class ClassFileRemapper {
         }
 
         for (int pass = 0; pass < 2; pass++) {
-        if (pass == 1 && anyGetter) {
-            // Fieldref -> appended Methodref(getter): the Fieldref itself stays intact for any putfield.
-        }
         for (int i = 1; i < count; i++) {
             if (pass == 0 && (tags[i] == 9 || tags[i] == 10 || tags[i] == 11)) continue;
             if (pass == 1 && !(tags[i] == 9 || tags[i] == 10 || tags[i] == 11)) continue;
             switch (tags[i]) {
                 case 7 -> { // CONSTANT_Class
                     String name = utf8[a[i]];
-                    String mapped = name.startsWith("[") ? rewriteDescriptor(name, safe) : safe.apply(name);
+                    String mapped = name.startsWith("[") ? rewriteDescriptor(name, safeDesc) : safe.apply(name);
                     if (!mapped.equals(name)) {
                         a[i] = intern(mapped, utf8Index, appended, count);
                         changed[0] = true;
@@ -246,7 +340,7 @@ public final class ClassFileRemapper {
                 }
                 case 12 -> { // CONSTANT_NameAndType: descriptor only (the member name is handled per reference)
                     String desc = utf8[b[i]];
-                    String mapped = rewriteDescriptor(desc, safe);
+                    String mapped = rewriteDescriptor(desc, safeDesc);
                     if (!mapped.equals(desc)) {
                         remappedDesc[i] = mapped;
                         b[i] = intern(mapped, utf8Index, appended, count);
@@ -255,7 +349,7 @@ public final class ClassFileRemapper {
                 }
                 case 16 -> { // CONSTANT_MethodType
                     String desc = utf8[a[i]];
-                    String mapped = rewriteDescriptor(desc, safe);
+                    String mapped = rewriteDescriptor(desc, safeDesc);
                     if (!mapped.equals(desc)) {
                         a[i] = intern(mapped, utf8Index, appended, count);
                         changed[0] = true;
@@ -270,13 +364,35 @@ public final class ClassFileRemapper {
                         changed[0] = true;
                         break;
                     }
-                    if (tags[i] == 9 && getterTarget[i] != null) {
-                        int nameIdx = intern(getterTarget[i][0], utf8Index, appended, count);
-                        int descIdx = intern(getterTarget[i][1], utf8Index, appended, count);
-                        int natIdx = appendNameAndType(nameIdx, descIdx, appended, count);
-                        int refIdx = count + appended.size();
-                        appended.add(new Ref(a[i], natIdx));
-                        getterRef[i] = refIdx;
+                    if ((tags[i] == 10 || tags[i] == 11) && methodHook[i] != null) {
+                        // Method call -> invokestatic hook(receiver?, args...): rewrite the Methodref/InterfaceMethodref
+                        // to a CONSTANT_Methodref of the hook class and patch the call opcode to invokestatic below
+                        // (invokeinterface becomes invokestatic + two nops, keeping the 5-byte length).
+                        int nameIdx = intern(methodHook[i][1], utf8Index, appended, count);
+                        int descIdx = intern(methodHook[i][2], utf8Index, appended, count);
+                        a[i] = appendClass(methodHook[i][0], utf8Index, appended, count);
+                        b[i] = appendNameAndType(nameIdx, descIdx, appended, count);
+                        tags[i] = 10; // the hook is a static method on a class: must be CONSTANT_Methodref
+                        methodHookCall[i] = true;
+                        changed[0] = true;
+                        break;
+                    }
+                    if (tags[i] == 9 && (getterTarget[i] != null || fieldHookGet[i] != null || fieldHookPut[i] != null)) {
+                        // Fieldref -> appended Methodref(getter or hook); the Fieldref itself stays intact for
+                        // any access kind that has no redirect.
+                        if (getterTarget[i] != null) {
+                            int nameIdx = intern(getterTarget[i][0], utf8Index, appended, count);
+                            int descIdx = intern(getterTarget[i][1], utf8Index, appended, count);
+                            int natIdx = appendNameAndType(nameIdx, descIdx, appended, count);
+                            getterRef[i] = count + appended.size();
+                            appended.add(new Ref(a[i], natIdx));
+                        }
+                        if (fieldHookGet[i] != null) {
+                            getHookRef[i] = appendHookRef(fieldHookGet[i], utf8Index, appended, count);
+                        }
+                        if (fieldHookPut[i] != null) {
+                            putHookRef[i] = appendHookRef(fieldHookPut[i], utf8Index, appended, count);
+                        }
                         changed[0] = true;
                         break;
                     }
@@ -304,7 +420,7 @@ public final class ClassFileRemapper {
             int idx = u2(tail, off);
             if (idx <= 0 || idx >= count || tags[idx] != 1) continue;
             String desc = utf8[idx];
-            String mapped = rewriteDescriptor(desc, safe);
+            String mapped = rewriteDescriptor(desc, safeDesc);
             if (!mapped.equals(desc)) {
                 ownDescriptor[off] = intern(mapped, utf8Index, appended, count);
                 patched[0] = true;
@@ -355,7 +471,7 @@ public final class ClassFileRemapper {
         }
         // Constant pool view after the rewrite pass: original Utf8 entries + the Utf8 entries appended above.
         String[] poolUtf8 = null;
-        if (anyRedirected || anyGetter) {
+        if (anyRedirected || anyGetter || anyHook) {
             poolUtf8 = new String[count + appended.size()];
             System.arraycopy(utf8, 0, poolUtf8, 0, count);
             for (int k = 0; k < appended.size(); k++) {
@@ -369,8 +485,8 @@ public final class ClassFileRemapper {
             }
             workTail = rewriteRedirectedConstructors(workTail, poolUtf8, tags, a, b, redirected, redirectOwner, owners);
         }
-        if (anyGetter) {
-            workTail = patchFieldReads(workTail, poolUtf8, getterRef);
+        if (anyGetter || anyHook) {
+            workTail = patchMemberHooks(workTail, poolUtf8, getterRef, getHookRef, putHookRef, methodHookCall);
         }
 
         if (!changed[0] && !patched[0] && workTail == tail) return classBytes;
@@ -412,6 +528,9 @@ public final class ClassFileRemapper {
                 out.writeByte(10); // CONSTANT_Methodref
                 out.writeShort(ref.classIdx);
                 out.writeShort(ref.natIdx);
+            } else if (entry instanceof Cls cls) {
+                out.writeByte(7); // CONSTANT_Class
+                out.writeShort(cls.nameIdx);
             } else {
                 int[] nat = (int[]) entry;
                 out.writeByte(12);
@@ -978,6 +1097,32 @@ public final class ClassFileRemapper {
     /** Appended CONSTANT_Methodref entry: {@code class_index}, {@code name_and_type_index}. */
     private record Ref(int classIdx, int natIdx) {}
 
+    /** Appended CONSTANT_Class entry: {@code name_index}. */
+    private record Cls(int nameIdx) {}
+
+    /** Appends (or reuses) a CONSTANT_Class for {@code internalName}; returns its pool index. */
+    private static int appendClass(String internalName, Map<String, Integer> utf8Index, List<Object> appended, int count) {
+        int nameIdx = intern(internalName, utf8Index, appended, count);
+        int index = count + appended.size();
+        appended.add(new Cls(nameIdx));
+        return index;
+    }
+
+    /**
+     * Appends a CONSTANT_Methodref for a hook {@code {hookClass, hookName, hookDesc}} (already in host name
+     * space); returns its pool index. The hookClass string is written verbatim (never run through the class
+     * mapper again).
+     */
+    private static int appendHookRef(String[] hook, Map<String, Integer> utf8Index, List<Object> appended, int count) {
+        int clsIdx = appendClass(hook[0], utf8Index, appended, count);
+        int nameIdx = intern(hook[1], utf8Index, appended, count);
+        int descIdx = intern(hook[2], utf8Index, appended, count);
+        int natIdx = appendNameAndType(nameIdx, descIdx, appended, count);
+        int refIdx = count + appended.size();
+        appended.add(new Ref(clsIdx, natIdx));
+        return refIdx;
+    }
+
     /** Headers of the methods {@code tail} declares: each {@code {access_flags, name_index offset, descriptor_index offset}}. */
     private static List<int[]> ownMethodHeaders(byte[] tail) {
         List<int[]> out = new ArrayList<>();
@@ -1002,13 +1147,21 @@ public final class ClassFileRemapper {
     }
 
     /**
-     * Field-read -> getter redirect: in every method's {@code Code} attribute, a {@code getfield} /
-     * {@code getstatic} whose constant-pool operand is a redirected Fieldref becomes {@code invokevirtual} /
-     * {@code invokestatic} of the appended getter Methodref. Opcode and both operands keep their byte
-     * lengths and the stack effect is identical (pop receiver, push value), so branch offsets, exception
-     * tables, line numbers and stack map frames stay valid. Returns the same array when nothing matched.
+     * In-place member redirects inside every method's {@code Code} attribute. All patched instructions keep
+     * their byte length and their stack effect, so branch offsets, exception tables, line numbers and stack
+     * map frames stay valid:
+     * <ul>
+     *   <li>field read with a getter redirect: {@code getfield}/{@code getstatic} -> {@code invokevirtual}/
+     *       {@code invokestatic} of the appended getter Methodref;</li>
+     *   <li>field get / put with a hook: {@code getfield}/{@code getstatic}/{@code putfield}/{@code putstatic}
+     *       -> {@code invokestatic} of the appended hook Methodref;</li>
+     *   <li>method call with a hook: {@code invokevirtual}/{@code invokespecial} -> {@code invokestatic} of the
+     *       same Methodref (already rewritten to the hook class).</li>
+     * </ul>
+     * Returns the same array when nothing matched.
      */
-    private static byte[] patchFieldReads(byte[] tail, String[] poolUtf8, int[] getterRef) {
+    private static byte[] patchMemberHooks(byte[] tail, String[] poolUtf8, int[] getterRef, int[] getHookRef,
+            int[] putHookRef, boolean[] methodHookCall) {
         if (tail.length < 10) return tail;
         int q = skipFieldsOnly(tail, 8 + 2 * u2(tail, 6));
         if (q < 0 || q + 2 > tail.length) return tail;
@@ -1035,13 +1188,45 @@ public final class ClassFileRemapper {
                             int len = instructionLength(tail, codeStart, pc, codeLen);
                             if (len <= 0) break;
                             int op = tail[codeStart + pc] & 0xff;
-                            if ((op == 0xb4 || op == 0xb2) && len == 3) {
+                            if (len == 3 && (op == 0xb4 || op == 0xb2 || op == 0xb5 || op == 0xb3
+                                    || op == 0xb6 || op == 0xb7)) {
                                 int ref = u2(tail, codeStart + pc + 1);
-                                if (ref > 0 && ref < getterRef.length && getterRef[ref] != 0) {
+                                int newOp = -1;
+                                int newRef = 0;
+                                if (op == 0xb4 || op == 0xb2) {
+                                    if (ref > 0 && ref < getterRef.length && getterRef[ref] != 0) {
+                                        newOp = op == 0xb4 ? 0xb6 : 0xb8;
+                                        newRef = getterRef[ref];
+                                    } else if (ref > 0 && ref < getHookRef.length && getHookRef[ref] != 0) {
+                                        newOp = 0xb8;
+                                        newRef = getHookRef[ref];
+                                    }
+                                } else if (op == 0xb5 || op == 0xb3) {
+                                    if (ref > 0 && ref < putHookRef.length && putHookRef[ref] != 0) {
+                                        newOp = 0xb8;
+                                        newRef = putHookRef[ref];
+                                    }
+                                } else if (ref > 0 && ref < methodHookCall.length && methodHookCall[ref]) {
+                                    newOp = 0xb8;
+                                }
+                                if (newOp >= 0) {
                                     if (out == null) out = tail.clone();
-                                    out[codeStart + pc] = (byte) (op == 0xb4 ? 0xb6 : 0xb8);
-                                    out[codeStart + pc + 1] = (byte) (getterRef[ref] >> 8);
-                                    out[codeStart + pc + 2] = (byte) getterRef[ref];
+                                    out[codeStart + pc] = (byte) newOp;
+                                    if (newRef != 0) {
+                                        out[codeStart + pc + 1] = (byte) (newRef >> 8);
+                                        out[codeStart + pc + 2] = (byte) newRef;
+                                    }
+                                }
+                            }
+                            // invokeinterface (5 bytes: opcode, index, count, 0) -> invokestatic + two nops,
+                            // same length and stack effect (the hook takes the receiver as its first parameter).
+                            if (op == 0xb9 && len == 5) {
+                                int ref = u2(tail, codeStart + pc + 1);
+                                if (ref > 0 && ref < methodHookCall.length && methodHookCall[ref]) {
+                                    if (out == null) out = tail.clone();
+                                    out[codeStart + pc] = (byte) 0xb8;
+                                    out[codeStart + pc + 3] = 0;
+                                    out[codeStart + pc + 4] = 0;
                                 }
                             }
                             pc += len;

@@ -15,6 +15,20 @@ import sys
 from pathlib import Path
 
 CLASS = re.compile(r"^(\S+) -> (\S+):$")
+# ProGuard-style obfuscated member names (a, b, ..., zz9, and the a_ / c_ form Mojang gives interface
+# methods inherited by a single implementor). Anything else was kept verbatim in the obfuscated jar, so the
+# intermediary name of that member is the name itself and the Yarn tiny has no row for it.
+_OBF_NAME = re.compile(r"[a-z]{1,3}\d{0,2}_?")
+_OBJECT_METHODS = {"toString", "hashCode", "equals", "clone", "finalize", "wait", "notify", "notifyAll", "getClass"}
+
+
+def _kept_name(obf_name: str) -> bool:
+    """True when the obfuscated jar kept this member name (the intermediary name equals the name)."""
+    if obf_name in ("<init>", "<clinit>") or obf_name in _OBJECT_METHODS:
+        return False
+    if obf_name.startswith(("lambda$", "access$")):
+        return False
+    return _OBF_NAME.fullmatch(obf_name) is None
 METHOD = re.compile(r"^\s+(?:\d+:\d+:)?(\S+) (\S+)\((.*?)\)(?::\d+:\d+)? -> (\S+)$")
 FIELD = re.compile(r"^\s+(\S+) (\S+) -> (\S+)$")
 
@@ -113,10 +127,17 @@ def generate(client_path: Path, tiny_text: str) -> tuple[dict[str, str], dict]:
 
     output: dict[str, str] = {}
     matched_methods = matched_fields = 0
+    kept = 0
     for obf_key, (owner, name, desc) in mojang_by_obf.items():
         intermediary = yarn_members.get(obf_key)
         if intermediary is None:
-            continue
+            # Not in Yarn: when the obf jar kept the name (getString, LOGGER, GL_* constants, ...), the
+            # intermediary jar keeps it too and the member is named by that kept name.
+            obf_name = obf_key.split("|")[1]
+            if not _kept_name(obf_name):
+                continue
+            intermediary = obf_name
+            kept += 1
         key = f"{owner}|{name}|{desc}"
         prev = output.get(key)
         if prev is not None and prev != intermediary:
@@ -139,6 +160,7 @@ def generate(client_path: Path, tiny_text: str) -> tuple[dict[str, str], dict]:
         "yarnFieldRows": yarn_field_rows,
         "matchedMethods": matched_methods,
         "matchedFields": matched_fields,
+        "keptNames": kept,
         "outputRows": len(output),
     }
     return output, coverage
@@ -167,7 +189,8 @@ def main() -> int:
     print(
         f"Mojang -> intermediary: {coverage['outputRows']} members "
         f"(methods {coverage['matchedMethods']}/{coverage['mojangMethodRows']}, "
-        f"fields {coverage['matchedFields']}/{coverage['mojangFieldRows']})"
+        f"fields {coverage['matchedFields']}/{coverage['mojangFieldRows']}, "
+        f"{coverage['keptNames']} kept-name rows)"
     )
     return 0
 

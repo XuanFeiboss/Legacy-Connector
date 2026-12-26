@@ -36,4 +36,24 @@ public interface IForgeRegistryEntry<T> {
     default T setRegistryName(String modid, String path) {
         return setRegistryName(net.minecraft.class_2960.method_60655(modid, path));
     }
+
+    /**
+     * Forge 1.12.2 nested base class {@code IForgeRegistryEntry.Impl}: mods extend it so a field
+     * ({@code extends IForgeRegistryEntry.Impl<MyItem>}) already carries the registry-name plumbing.
+     */
+    class Impl<T extends IForgeRegistryEntry<T>> implements IForgeRegistryEntry<T> {
+        private net.minecraft.class_2960 registryName;
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public T setRegistryName(net.minecraft.class_2960 name) {
+            this.registryName = name;
+            return (T) this;
+        }
+
+        @Override
+        public net.minecraft.class_2960 getRegistryName() {
+            return registryName;
+        }
+    }
 }

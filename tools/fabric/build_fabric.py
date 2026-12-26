@@ -281,6 +281,14 @@ def host_universe(tiny: str) -> tuple[set[str], set[str], dict[str, str]]:
     return host_classes, host_members, obf_to_inter
 
 
+_INTERMEDIARY_ID = re.compile(r"(method|field)_\d+")
+
+
+def _intermediary_id(name: str) -> bool:
+    """True when the name is an intermediary id (method_1234 / field_1234) rather than a kept name."""
+    return _INTERMEDIARY_ID.fullmatch(name) is not None
+
+
 def filter_to_host(
     canon_classes: dict[str, str],
     canon_members: dict[str, str],
@@ -298,7 +306,10 @@ def filter_to_host(
             dead_owner += 1
             continue
         inter_desc = rewrite_desc(desc, canon_classes)
-        if f"{inter_owner}|{inter}|{inter_desc}" in host_members:
+        if f"{inter_owner}|{inter}|{inter_desc}" in host_members or not _intermediary_id(inter):
+            # Kept member names (no method_/field_ id: getString, LOGGER, GL_* constants...) are not listed
+            # by the Yarn tiny, so the host universe cannot confirm them; the owner existing in the host is
+            # the check (their name is identical on every host that still has the member).
             members[key] = inter
         else:
             dead_member += 1
@@ -838,8 +849,8 @@ DEMOS = [
                 "package net.minecraftforge.fml.common.network.simpleimpl;\n"
                 "import net.minecraftforge.fml.relauncher.Side;\n"
                 "public class SimpleNetworkWrapper {\n"
-                "    public <REQ extends IMessage, REPLY extends IMessage> SimpleNetworkWrapper registerMessage(\n"
-                "            Class<? extends IMessageHandler<REQ, REPLY>> handlerClass, Class<REQ> messageClass, int discriminator, Side side) { return this; }\n"
+                "    public <REQ extends IMessage, REPLY extends IMessage> void registerMessage(\n"
+                "            Class<? extends IMessageHandler<REQ, REPLY>> handlerClass, Class<REQ> messageClass, int discriminator, Side side) {}\n"
                 "    public void sendToAll(IMessage message) {}\n"
                 "    public void sendToServer(IMessage message) {}\n"
                 "}\n"

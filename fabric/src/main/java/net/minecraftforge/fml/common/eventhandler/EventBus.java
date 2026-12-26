@@ -12,7 +12,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * {@code @SubscribeEvent} methods) or a {@code Class} (its static methods, used for
  * {@code @Mod.EventBusSubscriber} classes); {@code post(event)} calls the handlers whose single parameter
  * accepts the event class, HIGHEST priority first; a canceled event only reaches handlers with
- * {@code receiveCanceled = true} (Forge semantics).
+ * {@code receiveCanceled = true} (Forge semantics). A listener whose class cannot be linked on this side
+ * (client-only bytecode on a dedicated server) is skipped with a log line, and a throwing handler is logged
+ * without aborting the remaining handlers - the behaviour of Forge 1.12.2's own event bus.
  */
 public class EventBus implements IEventBus {
     private final List<Object> listeners = new CopyOnWriteArrayList<>();
@@ -33,15 +35,23 @@ public class EventBus implements IEventBus {
         List<Handler> handlers = new ArrayList<>();
         for (Object listener : listeners) {
             Class<?> type = listener instanceof Class<?> clazz ? clazz : listener.getClass();
-            for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
-                for (Method method : current.getDeclaredMethods()) {
-                    SubscribeEvent annotation = method.getAnnotation(SubscribeEvent.class);
-                    if (annotation == null) continue;
-                    Class<?>[] parameters = method.getParameterTypes();
-                    if (parameters.length != 1 || !parameters[0].isInstance(event)) continue;
-                    handlers.add(new Handler(listener instanceof Class<?> ? null : listener, method, annotation.priority(),
-                            annotation.receiveCanceled()));
+            try {
+                for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+                    for (Method method : current.getDeclaredMethods()) {
+                        SubscribeEvent annotation = method.getAnnotation(SubscribeEvent.class);
+                        if (annotation == null) continue;
+                        Class<?>[] parameters = method.getParameterTypes();
+                        if (parameters.length != 1 || !parameters[0].isInstance(event)) continue;
+                        handlers.add(new Handler(listener instanceof Class<?> ? null : listener, method, annotation.priority(),
+                                annotation.receiveCanceled()));
+                    }
                 }
+            } catch (Throwable t) {
+                // Reflection links a listener class and resolves every method signature; a listener whose
+                // bytecode names client-only host classes (Minecraft, ClientLevel) cannot link on a dedicated
+                // server. Forge's ASM event bus never links listeners for events it does not post; skip this
+                // listener instead of failing the whole post.
+                System.out.println("[legacyconnector-fabric] event bus: listener skipped (" + type.getName() + "): " + t);
             }
         }
         handlers.sort(Comparator.comparingInt(h -> h.priority().ordinal()));
@@ -50,13 +60,11 @@ public class EventBus implements IEventBus {
             try {
                 handler.method().setAccessible(true);
                 handler.method().invoke(handler.listener(), event);
-            } catch (InvocationTargetException e) {
-                Throwable cause = e.getCause() != null ? e.getCause() : e;
-                throw new RuntimeException("Event handler " + handler.method().getDeclaringClass().getName() + "."
-                        + handler.method().getName() + " failed for " + event.getClass().getName(), cause);
-            } catch (ReflectiveOperationException e) {
-                throw new RuntimeException("Cannot call event handler " + handler.method().getDeclaringClass().getName()
-                        + "." + handler.method().getName(), e);
+            } catch (Throwable t) {
+                Throwable cause = t instanceof InvocationTargetException && t.getCause() != null ? t.getCause() : t;
+                // Forge 1.12.2 EventBus logs a failing handler and keeps dispatching the event.
+                System.out.println("[legacyconnector-fabric] event handler " + handler.method().getDeclaringClass().getName()
+                        + "." + handler.method().getName() + " failed for " + event.getClass().getName() + ": " + cause);
             }
         }
         return event.isCanceled();

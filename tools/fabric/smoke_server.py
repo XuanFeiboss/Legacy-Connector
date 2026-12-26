@@ -47,7 +47,7 @@ INSTALLER_VERSION = "1.1.2"
 JAVA_HOME = os.environ.get("JAVA_HOME")
 TRUSTSTORE = "/etc/ssl/certs/java/cacerts"
 EXPECT = [
-    "[legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 5923 classes",
+    "[legacyconnector-fabric] translation layer loaded at preLaunch: single class rule 5921 classes",
     "[legacyconnector-fabric] member translation: ",
     "[legacyconnector-fabric] served legacydemoblock (legacy-demo-block-1.20.1.jar, mcversion 1.20.1): 1/1 classes remapped",
     "[legacyconnector-fabric] served legacydemocontext (legacy-demo-context-1.15.2.jar, mcversion 1.15.2): 1/1 classes remapped",

@@ -106,6 +106,15 @@ public class Configuration {
         return values.containsKey(id(category, key));
     }
 
+    /** Forge 1.12.2 {@code hasCategory}: true once any entry (or a comment) exists for the category. */
+    public boolean hasCategory(String category) {
+        String prefix = (category == null || category.isEmpty() ? "general" : category) + ".";
+        for (String key : values.keySet()) {
+            if (key.startsWith(prefix)) return true;
+        }
+        return categoryComments.containsKey(category == null ? "" : category);
+    }
+
     public boolean hasKey(String category, String key, boolean useTree) {
         return hasKey(category, key);
     }
@@ -158,6 +167,20 @@ public class Configuration {
         } catch (NumberFormatException e) {
             value = defaultValue;
         }
+        property.setValue(value);
+        return value;
+    }
+
+    public float getFloat(String category, String key, float defaultValue, float minValue, float maxValue, String comment) {
+        Property property = property(category, key, Float.toString(defaultValue), comment);
+        float value;
+        try {
+            value = Float.parseFloat(property.getString().trim());
+        } catch (NumberFormatException e) {
+            value = defaultValue;
+        }
+        if (value < minValue) value = minValue;
+        if (value > maxValue) value = maxValue;
         property.setValue(value);
         return value;
     }

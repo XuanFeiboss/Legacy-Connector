@@ -41,8 +41,8 @@ public final class SimpleNetworkWrapper {
         return channelName;
     }
 
-    /** Registers a message class with its handler, assigning the next discriminator id. */
-    public <REQ extends IMessage, REPLY extends IMessage> SimpleNetworkWrapper registerMessage(
+    /** Registers a message class with its handler, assigning the next discriminator id. Forge 1.12.2 returns void. */
+    public <REQ extends IMessage, REPLY extends IMessage> void registerMessage(
             Class<? extends IMessageHandler<REQ, REPLY>> handlerClass, Class<REQ> messageClass, int discriminator, Side side) {
         try {
             IMessageHandler<REQ, REPLY> handler = handlerClass.getDeclaredConstructor().newInstance();
@@ -50,7 +50,6 @@ public final class SimpleNetworkWrapper {
         } catch (ReflectiveOperationException e) {
             throw new IllegalArgumentException("Cannot instantiate message handler " + handlerClass.getName(), e);
         }
-        return this;
     }
 
     /** Sends to everyone (server broadcast). */

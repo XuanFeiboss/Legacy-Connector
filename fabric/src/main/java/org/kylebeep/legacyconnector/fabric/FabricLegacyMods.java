@@ -46,6 +46,13 @@ public final class FabricLegacyMods {
     private static final Pattern MODID = Pattern.compile("\"modid\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern NAME = Pattern.compile("\"name\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern VERSION = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern MANIFEST_VERSION = Pattern.compile("(?m)^Implementation-Version:\\s*([^\\r\\n]+)");
+    private static final Pattern PACK_FORMAT = Pattern.compile("\"pack_format\"\\s*:\\s*(\\d+)");
+    private static final Pattern VERSION_PREFIX = Pattern.compile("^(\\d+\\.\\d+(?:\\.\\d+)?)(?:[-_+]|$)");
+    /** pack.mcmeta pack_format of the mcmod.info era (only used when mcmod.info has no usable mcversion). */
+    private static final java.util.Map<String, String> PACK_FORMAT_MC = java.util.Map.of("1", "1.8.9", "2", "1.11.2", "3", "1.12.2");
+    /** mcmod.info exists only on Forge up to 1.12.2; a jar that omits mcversion (or leaves a Gradle placeholder) is assumed 1.12.2. */
+    private static final String MCMOD_INFO_ERA = "1.12.2";
 
     /** A Forge mod jar found in {@code mods/}: its mcmod.info header and the Minecraft version it was built for. */
     public record LegacyMod(Path jar, String modId, String name, String version, String sourceVersion) {}
@@ -126,17 +133,55 @@ public final class FabricLegacyMods {
             if (zip.getEntry("fabric.mod.json") != null) return null;
             ZipEntry info = zip.getEntry("mcmod.info");
             if (info == null) return null;
-            String text;
-            try (InputStream in = zip.getInputStream(info)) {
-                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            String text = readEntry(zip, info);
+            String manifest = zip.getEntry("META-INF/MANIFEST.MF") != null ? readEntry(zip, zip.getEntry("META-INF/MANIFEST.MF")) : "";
+            ZipEntry pack = zip.getEntry("pack.mcmeta");
+            String packText = pack != null ? readEntry(zip, pack) : "";
+            String manifestVersion = group(MANIFEST_VERSION, manifest);
+            String rawMc = group(MCVERSION, text);
+            String mcversion;
+            if (rawMc != null && !isPlaceholder(rawMc)) {
+                mcversion = normalizeMcVersion(rawMc);
+            } else {
+                // mcmod.info without mcversion (AttributeFix) or with an unresolved Gradle placeholder
+                // ("${mcversion}" in Jump Over Fences): Forge only read mcmod.info up to 1.12.2, so try the
+                // jar manifest ("Implementation-Version: 1.12.2-1.0.0") and pack.mcmeta before assuming 1.12.2.
+                String guess = guessMcVersion(manifestVersion, packText);
+                mcversion = guess != null ? guess : MCMOD_INFO_ERA;
+                log("mcmod.info of " + jar.getFileName() + " has mcversion " + (rawMc == null ? "(missing)" : "'" + rawMc + "'")
+                        + "; using " + mcversion);
             }
-            String mcversion = group(MCVERSION, text);
-            if (mcversion == null) return null;
+            String version = group(VERSION, text);
+            if (version == null || isPlaceholder(version)) version = manifestVersion != null ? manifestVersion.trim() : "?";
             return new LegacyMod(jar, orDefault(group(MODID, text), jar.getFileName().toString()), orDefault(group(NAME, text), ""),
-                    orDefault(group(VERSION, text), "?"), normalizeMcVersion(mcversion));
+                    version, mcversion);
         } catch (IOException e) {
             return null;
         }
+    }
+
+    private static String readEntry(ZipFile zip, ZipEntry entry) throws IOException {
+        try (InputStream in = zip.getInputStream(entry)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /** True for an unresolved build placeholder such as ${mcversion}, @MCVERSION@ or %mcversion%. */
+    static boolean isPlaceholder(String value) {
+        return value.indexOf('$') >= 0 || value.indexOf('@') >= 0 || value.indexOf('%') >= 0;
+    }
+
+    /** Minecraft version guessed from the jar manifest ("1.12.2-1.0.0") or pack.mcmeta pack_format, or null. */
+    static String guessMcVersion(String manifestVersion, String packText) {
+        if (manifestVersion != null) {
+            Matcher matcher = VERSION_PREFIX.matcher(manifestVersion.trim());
+            if (matcher.find() && RuleVersions.rank(matcher.group(1)) >= 0) return matcher.group(1);
+        }
+        if (packText != null) {
+            String format = group(PACK_FORMAT, packText);
+            if (format != null && PACK_FORMAT_MC.containsKey(format)) return PACK_FORMAT_MC.get(format);
+        }
+        return null;
     }
 
     /**
@@ -163,13 +208,24 @@ public final class FabricLegacyMods {
         int classes = 0;
         int changed = 0;
         java.util.function.UnaryOperator<String> classMapper = name -> layer.translate(mod.sourceVersion(), name);
+        // 1.12.2 Forge classes extend IForgeRegistryEntry.Impl; host Minecraft classes do not, so a mod helper
+        // method taking an Impl parameter (e.g. EnchantmentDescriptions' TooltipHandler.getModName) fails
+        // verification when a host Enchantment is passed. Descriptor occurrences are erased to Object while
+        // raw class references (extends/shim calls) still map to the IForgeRegistryEntry.Impl shim.
+        java.util.function.UnaryOperator<String> descriptorMapper = name -> {
+            String mapped = classMapper.apply(name);
+            return "net/minecraftforge/registries/IForgeRegistryEntry$Impl".equals(mapped) ? "java/lang/Object" : mapped;
+        };
         ClassFileRemapper.ConstructorRedirect redirects = constructorRedirects(classMapper);
-        ClassFileRemapper.FieldGetterRedirect fieldGetters = (owner, name, desc) -> members.remapFieldGetter(mod.sourceVersion(), owner, name, desc);
         try (ZipFile in = new ZipFile(mod.jar().toFile()); ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(outJar))) {
             Enumeration<? extends ZipEntry> entries = in.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 if (entry.isDirectory()) continue;
+                // Jars signed by the author carry META-INF/*.SF / *.RSA digest files. The remapper changes class
+                // bytes, so keeping them makes the JVM reject every rewritten class with SHA-256 digest error.
+                // Dropping the signature files disables jar verification for the copy (the original jar is untouched).
+                if (isSignatureEntry(entry.getName())) continue;
                 byte[] data;
                 try (InputStream stream = in.getInputStream(entry)) {
                     data = stream.readAllBytes();
@@ -177,8 +233,26 @@ public final class FabricLegacyMods {
                 if (entry.getName().endsWith(".class")) {
                     classes++;
                     String ownName = entry.getName().substring(0, entry.getName().length() - ".class".length());
-                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, memberMapperFor(mod, members, ownName, data), redirects,
-                            fieldGetters, overrideRenamer(mod, members, data));
+                    // Members the mod class reads/writes through its own name because it inherits them from a
+                    // Minecraft superclass (EntityXPOrbBig.motionX, FixedEntityLookHelper.field_75655_d) resolve
+                    // against that superclass when the direct owner lookup misses.
+                    String superName = ClassFileRemapper.superName(data);
+                    ClassFileRemapper.FieldGetterRedirect fieldGetters = (owner, name, desc) -> {
+                        String[] g = members.remapFieldGetter(mod.sourceVersion(), owner, name, desc);
+                        if (g == null && owner.equals(ownName)) {
+                            g = members.remapFieldGetter(mod.sourceVersion(), superName, name, desc);
+                        }
+                        return g;
+                    };
+                    ClassFileRemapper.HookRedirect hooks = (kind, owner, name, desc) -> {
+                        String[] h = members.hook(mod.sourceVersion(), kind, owner, name, desc);
+                        if (h == null && owner.equals(ownName)) {
+                            h = members.hook(mod.sourceVersion(), kind, superName, name, desc);
+                        }
+                        return h;
+                    };
+                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, descriptorMapper, memberMapperFor(mod, members, ownName, data), redirects,
+                            fieldGetters, overrideRenamer(mod, members, data), hooks);
                     if (remapped != data) {
                         changed++;
                         data = remapped;
@@ -190,6 +264,15 @@ public final class FabricLegacyMods {
             }
         }
         return new Served(mod, outJar, classes, changed);
+    }
+
+    private static boolean isSignatureEntry(String name) {
+        String upper = name.toUpperCase(java.util.Locale.ROOT);
+        if (!upper.startsWith("META-INF/")) return false;
+        String rest = upper.substring("META-INF/".length());
+        if (rest.indexOf('/') >= 0) return false; // only top-level META-INF signature files
+        return rest.endsWith(".SF") || rest.endsWith(".DSA") || rest.endsWith(".RSA") || rest.endsWith(".EC")
+                || rest.startsWith("SIG-");
     }
 
     /**
@@ -211,6 +294,10 @@ public final class FabricLegacyMods {
                 if (name.startsWith("func_") && declared.contains(name)) return null;
                 return members.remapInheritedMember(mod.sourceVersion(), superName, name, desc);
             }
+            // A field the host still declares but that legacy code must write through a hook (private final
+            // host field, e.g. RangedAttribute.maxValue/minValue): leave the member name unrenamed so the
+            // hook pre-pass sees the original Fieldref and routes get/put through the hook/getter tables.
+            if (name.startsWith("field_") && members.hook(mod.sourceVersion(), "put", owner, name, desc) != null) return null;
             return members.remapMember(mod.sourceVersion(), owner, name, desc);
         };
     }

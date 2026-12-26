@@ -61,6 +61,101 @@ public final class FabricHostMembers {
     /** Classpath location of the committed canonical field -> canonical getter redirect table. */
     public static final String FIELD_GETTERS_RESOURCE = "legacyconnector/forward/1.12.2/field-getters.tsv";
 
+    /**
+     * Bridge class inside this jar whose static methods implement {@link ClassFileRemapper.HookRedirect}:
+     * members whose 1.21.x shape changed (descriptor took another type, API replaced by another call, field
+     * folded into getter/setter logic) are routed through these hooks. Written directly in host intermediary
+     * names, so it is never remapped.
+     */
+    public static final String HOOK_CLASS = "org/kylebeep/legacyconnector/fabric/hooks/LegacyHooks";
+
+    /**
+     * Hook tables: key {@code canonicalOwner|canonicalName|canonicalDescriptor} (the 1.12.2 shape, canonical
+     * class names), value {@code hookMethodName|canonicalHookDescriptor} where the hook descriptor takes the
+     * receiver as its first parameter (for instance members). Method hooks rewrite
+     * {@code invokevirtual/invokespecial} to {@code invokestatic}; field edges rewrite
+     * {@code getfield/getstatic/putfield/putstatic} to {@code invokestatic}.
+     */
+    private static final Map<String, String> METHOD_HOOKS = hookMap(
+            // Mth.sqrt(double) did not exist in 1.12.2 (callers ask MathHelper.sqrt(double) -> float);
+            // the modern Mth.sqrt only takes float.
+            "net/minecraft/util/Mth|sqrt|(D)F", "sqrtD|(D)F",
+            // ItemStack.getDisplayName() returned String; the host method returns Component.
+            "net/minecraft/world/item/ItemStack|getDisplayName|()Ljava/lang/String;",
+            "itemDisplayName|(Lnet/minecraft/world/item/ItemStack;)Ljava/lang/String;",
+            // World.removeEntity(Entity) was removed; Entity.discard() is the replacement.
+            "net/minecraft/world/level/Level|removeEntity|(Lnet/minecraft/world/entity/Entity;)V",
+            "discard|(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/Entity;)V",
+            // World.isBlockFullCube(BlockPos) -> BlockState.isCollisionShapeFullBlock(BlockGetter, BlockPos).
+            "net/minecraft/world/level/Level|isBlockFullCube|(Lnet/minecraft/core/BlockPos;)Z",
+            "isBlockFullCube|(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;)Z",
+            // Entity.getRandom() returned java.util.Random; the host returns RandomSource.
+            "net/minecraft/world/entity/Entity|getRandom|()Ljava/util/Random;",
+            "entityRandom|(Lnet/minecraft/world/entity/Entity;)Ljava/util/Random;",
+            // Entity.setFire(int seconds) -> Entity.igniteForSeconds(float seconds).
+            "net/minecraft/world/entity/Entity|setSecondsOnFire|(I)V",
+            "setSecondsOnFire|(Lnet/minecraft/world/entity/Entity;I)V",
+            // 1.12.2 Forge IThreadListener.addScheduledTask(Runnable)ListenableFuture: WorldServer implemented
+            // IThreadListener (mapped to BlockableEventLoop) but the host ServerLevel does not extend it.
+            "net/minecraft/util/thread/BlockableEventLoop|addScheduledTask|(Ljava/lang/Runnable;)Lcom/google/common/util/concurrent/ListenableFuture;",
+            "addScheduledTask|(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/Object;",
+            // Attribute.getName() (1.12.2) -> host Attribute.getDescriptionId().
+            "net/minecraft/world/entity/ai/attributes/Attribute|getName|()Ljava/lang/String;",
+            "attributeName|(Lnet/minecraft/world/entity/ai/attributes/Attribute;)Ljava/lang/String;",
+            // IForgeRegistryEntry.Impl.getRegistryName() calls on parameters whose descriptor was erased to
+            // Object (see FabricLegacyMods descriptorMapper): read through the shim interface instead.
+            "net/minecraftforge/registries/IForgeRegistryEntry$Impl|getRegistryName|()Lnet/minecraft/resources/ResourceLocation;",
+            "registryNameOf|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;");
+
+    private static final Map<String, String> FIELD_GET_HOOKS = hookMap(
+            // Entity.motionX/Y/Z were folded into getDeltaMovement() (x/y/z components of the Vec3).
+            "net/minecraft/world/entity/Entity|motionX|D", "motionX|(Lnet/minecraft/world/entity/Entity;)D",
+            "net/minecraft/world/entity/Entity|motionY|D", "motionY|(Lnet/minecraft/world/entity/Entity;)D",
+            "net/minecraft/world/entity/Entity|motionZ|D", "motionZ|(Lnet/minecraft/world/entity/Entity;)D",
+            // Entity.random / World.random became RandomSource (intermediary field type changed).
+            "net/minecraft/world/entity/Entity|random|Ljava/util/Random;",
+            "entityRandom|(Lnet/minecraft/world/entity/Entity;)Ljava/util/Random;",
+            "net/minecraft/world/level/Level|random|Ljava/util/Random;",
+            "levelRandom|(Lnet/minecraft/world/level/Level;)Ljava/util/Random;",
+            // 1.12.2 SharedMonsterAttributes held IAttribute constants; the host Attributes holds Holder<Attribute>.
+            "net/minecraft/world/entity/ai/attributes/Attributes|MAX_HEALTH|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeMaxHealth|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|FOLLOW_RANGE|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeFollowRange|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|KNOCKBACK_RESISTANCE|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeKnockbackResistance|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|MOVEMENT_SPEED|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeMovementSpeed|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|FLYING_SPEED|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeFlyingSpeed|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|ATTACK_DAMAGE|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeAttackDamage|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|ATTACK_KNOCKBACK|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeAttackKnockback|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|ATTACK_SPEED|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeAttackSpeed|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|ARMOR|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeArmor|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|ARMOR_TOUGHNESS|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeArmorToughness|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "net/minecraft/world/entity/ai/attributes/Attributes|LUCK|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            "attributeLuck|()Lnet/minecraft/world/entity/ai/attributes/Attribute;");
+
+    private static final Map<String, String> FIELD_PUT_HOOKS = hookMap(
+            // motionX/Y/Z writes -> Entity.setDeltaMovement(x, y, z), keeping the other two components.
+            "net/minecraft/world/entity/Entity|motionX|D", "setMotionX|(Lnet/minecraft/world/entity/Entity;D)V",
+            "net/minecraft/world/entity/Entity|motionY|D", "setMotionY|(Lnet/minecraft/world/entity/Entity;D)V",
+            "net/minecraft/world/entity/Entity|motionZ|D", "setMotionZ|(Lnet/minecraft/world/entity/Entity;D)V",
+            // Entity.x/y/z writes -> Entity.setPos(x, y, z), keeping the other two coordinates.
+            "net/minecraft/world/entity/Entity|x|D", "setX|(Lnet/minecraft/world/entity/Entity;D)V",
+            "net/minecraft/world/entity/Entity|y|D", "setY|(Lnet/minecraft/world/entity/Entity;D)V",
+            "net/minecraft/world/entity/Entity|z|D", "setZ|(Lnet/minecraft/world/entity/Entity;D)V",
+            // RangedAttribute maxValue/minValue writes (reads go through field-getters -> getMaxValue/getMinValue).
+            "net/minecraft/world/entity/ai/attributes/RangedAttribute|maxValue|D",
+            "setRangedAttributeMax|(Lnet/minecraft/world/entity/ai/attributes/Attribute;D)V",
+            "net/minecraft/world/entity/ai/attributes/RangedAttribute|minValue|D",
+            "setRangedAttributeMin|(Lnet/minecraft/world/entity/ai/attributes/Attribute;D)V");
+
     private final Map<String, String> srgToCanonical;
     private final Map<String, String> canonicalToIntermediary;
     private final Map<String, List<String>> directSupers;
@@ -119,7 +214,7 @@ public final class FabricHostMembers {
      * {@code {intermediaryGetterName, intermediaryGetterDescriptor}} already in host name space, or null.
      */
     public String[] remapFieldGetter(String sourceVersion, String owner, String name, String desc) {
-        if (!name.startsWith("field_") || fieldGetters.isEmpty()) return null;
+        if (owner == null || !name.startsWith("field_") || fieldGetters.isEmpty()) return null;
         String canonicalOwner = layer.canonical(sourceVersion, owner);
         String canonicalName = srgToCanonical.get(name + '@' + canonicalOwner);
         if (canonicalName == null) canonicalName = srgToCanonical.get(name);
@@ -136,6 +231,56 @@ public final class FabricHostMembers {
         if (intermediaryName == null) return null;
         String hostDesc = rewriteDescriptor(getterDesc, n -> canonicalClassesToHost.getOrDefault(n, n));
         return new String[]{intermediaryName, hostDesc};
+    }
+
+    /**
+     * Shape-change hook: a 1.12.2 member whose host counterpart exists under a different shape (descriptor
+     * changed or API replaced) maps to a static method on {@link #HOOK_CLASS}. {@code kind} is
+     * {@code "method"} (call), {@code "get"} (field read) or {@code "put"} (field write). Returns
+     * {@code {hookClass, hookName, hookDescriptor}} in host name space, or null when no hook applies.
+     */
+    public String[] hook(String sourceVersion, String kind, String owner, String name, String desc) {
+        boolean srgName = name.startsWith("func_") || name.startsWith("field_");
+        // Forge API method names are MCP names, not SRG; the IForgeRegistryEntry.Impl hooks match those directly.
+        if (owner == null || (!srgName && !owner.startsWith("net/minecraftforge/"))) return null;
+        Map<String, String> table = switch (kind) {
+            case "method" -> METHOD_HOOKS;
+            case "get" -> FIELD_GET_HOOKS;
+            case "put" -> FIELD_PUT_HOOKS;
+            default -> null;
+        };
+        if (table == null || table.isEmpty()) return null;
+        String canonicalOwner = layer.canonical(sourceVersion, owner);
+        String canonicalName = srgToCanonical.get(name + '@' + canonicalOwner);
+        if (canonicalName == null) canonicalName = srgToCanonical.get(name);
+        if (canonicalName == null) {
+            if (srgName) return null;
+            canonicalName = name; // MCP-named Forge API member: the hook table is keyed by the MCP name
+        }
+        UnaryOperator<String> canonical = n -> layer.canonical(sourceVersion, n);
+        String canonicalDesc = rewriteDescriptor(desc, canonical);
+        String keySuffix = '|' + canonicalName + '|' + canonicalDesc;
+        String declaringOwner = findAlongSupers(canonicalOwner, keySuffix, table);
+        if (declaringOwner == null) return null;
+        String spec = table.get(declaringOwner + keySuffix);
+        int bar = spec.indexOf('|');
+        if (bar <= 0) return null;
+        String hookName = spec.substring(0, bar);
+        String hostDesc = rewriteDescriptor(spec.substring(bar + 1), n -> canonicalClassesToHost.getOrDefault(n, n));
+        return new String[]{HOOK_CLASS, hookName, hostDesc};
+    }
+
+    /** Builds a hook table from alternating {@code key, value} strings. */
+    private static Map<String, String> hookMap(String... pairs) {
+        if (pairs.length % 2 != 0) throw new IllegalArgumentException("hook pairs");
+        Map<String, String> out = new HashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) out.put(pairs[i], pairs[i + 1]);
+        return Map.copyOf(out);
+    }
+
+    /** Number of hook rules loaded across the method / field-get / field-put tables (for the self-check). */
+    public int hookRows() {
+        return METHOD_HOOKS.size() + FIELD_GET_HOOKS.size() + FIELD_PUT_HOOKS.size();
     }
 
     private String resolve(String sourceVersion, String canonicalOwner, String name, String desc) {

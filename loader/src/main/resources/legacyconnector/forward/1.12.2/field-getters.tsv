@@ -8,3 +8,5 @@ net/minecraft/world/entity/Entity|x|D	getX
 net/minecraft/world/entity/Entity|y|D	getY
 net/minecraft/world/entity/Entity|z|D	getZ
 net/minecraft/world/entity/Entity|removed|Z	isRemoved
+net/minecraft/world/entity/ai/attributes/RangedAttribute|maxValue|D	getMaxValue
+net/minecraft/world/entity/ai/attributes/RangedAttribute|minValue|D	getMinValue

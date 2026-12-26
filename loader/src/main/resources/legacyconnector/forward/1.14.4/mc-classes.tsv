@@ -109,3 +109,7 @@ net/minecraft/client/model/dragon/EndCrystalModel	org/kylebeep/legacyconnector/v
 net/minecraft/client/renderer/entity/DefaultRenderer	org/kylebeep/legacyconnector/v1_14_4/client/DefaultRenderer1144	hand
 # a quad with another sprite
 net/minecraft/client/renderer/block/model/BreakingQuad	org/kylebeep/legacyconnector/v1_14_4/client/BreakingQuad1144	hand
+# name-stability links for renames that happen one stage later (1.15.2 hand rows): SharedMonsterAttributes -> Attributes
+# (1.16.5), Biome$SpawnerData -> MobSpawnSettings$SpawnerData (Bad Mobs / AttributeFix 1.12.2)
+net/minecraft/world/entity/monster/SharedMonsterAttributes	net/minecraft/world/entity/monster/SharedMonsterAttributes	hand
+net/minecraft/world/level/biome/Biome$SpawnerData	net/minecraft/world/level/biome/Biome$SpawnerData	hand

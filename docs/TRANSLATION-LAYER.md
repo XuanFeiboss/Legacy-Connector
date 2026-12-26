@@ -453,3 +453,57 @@ Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6
      `forge lifecycle: ageingspawners (...): preInit>init>postInit (3 handlers, 1 proxy fields, 1 instance fields on SERVER)`，`@Config` 配置类初始化、`EVENT_BUS.register`、`@Mod.EventBusSubscriber`（`OnConfigChangedEvent` 处理器）与
      `LivingSpawnEvent$SpecialSpawn` / `BlockEvent$BreakEvent` 方法签名解析都通过；离线未解析引用 2（`BaseSpawner.getEntityId()/getPos()`，只在其生成事件处理器被调用时才触发）。
    - 其他真实模组探针：Better Than Mending 6 → **3**、Jump Over Fences 4 → **1**、Mob Sunscreen 3 → **2**。
+
+
+---
+
+## 1.12.2 修补（第七轮）：钩子重定向、描述符级 Impl 擦除、多模组真实验收
+
+1. **钩子重定向（`ClassFileRemapper.HookRedirect`）**：宿主把成员的形状换掉（描述符改了、方法改名或被删除、字段折叠进 getter/setter）时，
+   把调用/字段指令**原地**改成 `invokestatic LegacyHooks.hook(receiver?, args...)`，等长改写、分支偏移与 StackMapTable 不动。
+   - 方法：`invokevirtual` / `invokespecial` 3 字节原地换 `invokestatic`；新增 **`invokeinterface`**（5 字节 `invokeinterface idx count 0` → `invokestatic idx nop nop`，
+     池条目 `InterfaceMethodref` 改写成指向钩子类的 `CONSTANT_Methodref`）；字段：`getfield/getstatic/putfield/putstatic` 原地换 `invokestatic`（getter 重定向优先于 get 钩子，put 钩子可与 getter 并存）。
+   - `FabricHostMembers` 的 `METHOD_HOOKS / FIELD_GET_HOOKS / FIELD_PUT_HOOKS` 共 **33 条**（原 17 + 本轮 16）：
+     `IThreadListener.addScheduledTask`（`func_152344_a` 规范名 `addScheduledTask`，含新增 `srg-canonical-extra.tsv` 行）、
+     `Attribute.getName → getDescriptionId`、`IForgeRegistryEntry$Impl.getRegistryName`（MCP 名钩子，Forge 包名放宽）、
+     `Attributes` 的 11 个常量 get 钩子（`Holder<Attribute>` → `Attribute`，`class_5134.field_23716..23726` 经 `Holder.comp_349()`）、
+     `RangedAttribute.maxValue/minValue` 写钩子（宿主字段为 private final，`LegacyHooks` 用反射 `Field.setDouble` 写入），
+     以及原有 `Mth.sqrt(D)F`、`ItemStack.getDisplayName()String`、`World.removeEntity`、`World.isBlockFullCube`、`Entity.getRandom`、`Entity.setFire`、
+     `Entity.motionX/Y/Z` 读写、`Entity.x/y/z` 写、`Entity.random/Level.random`。
+   - 字段读同时新增 `field-getters.tsv` 2 行：`RangedAttribute.maxValue:D → getMaxValue`、`minValue:D → getMinValue`。
+   - `FabricLegacyMods.memberMapperFor`：字段有 put 钩子时**不**按普通宿主同名字段改名，让钩子预扫描能接管（否则 `memberName != null` 会跳过钩子）。
+   - `FabricSelfCheck` 补 5 条钩子断言（共 15 条钩子断言）：`self-check: ok (14 translations + 2 fallbacks + 20 members + 3/2 field getters + 15 hook assertions, 33 hook rules)`。
+
+2. **描述符级 `IForgeRegistryEntry$Impl → Object` 擦除**：`ClassFileRemapper.remap` 新增独立 `descriptorMapper` 重载（只作用于描述符/数组类名/声明描述符，原始类引用仍走 `classNameMapper`）。
+   1.12.2 模组常把 `IForgeRegistryEntry.Impl` 当 helper 参数（EnchantmentDescriptions 的 `TooltipHandler.getModName`），而宿主 `Enchantment`（`class_1887`）并不继承 shim `Impl`，
+   直接传参触发 `VerifyError`。描述符擦成 `Object` 后 `getModName(Object)` 通过校验；方法体内对 `Impl.getRegistryName` 的 `invokevirtual` 由 MCP 名钩子 `registryNameOf(Object)` 转静态调用（`instanceof shim IForgeRegistryEntry` 才取注册名，否则 null）。
+   类头 `extends Impl` 的原始类引用不变，仍走 shim 实现。
+
+3. **发现 / 版本 / 签名修复**：
+   - `tools/compat/mojang_intermediary.py`：Yarn 无行且 obf 名不是混淆名时 intermediary 名取原名（`_kept_name`，正则 `[a-z]{1,3}\d{0,2}_?` 不误伤 Mojang `a_/b_/c_` 接口）；
+     宿主表新增 `Component.getString → getString` 等行；`build_fabric.py` 的 `_intermediary_id` 对保留名只校验 owner。
+   - `FabricLegacyMods.readLegacyMod`：`mcmod.info` 可缺 `mcversion`，由 manifest 版本前缀 / `pack.mcmeta` pack_format 兜底（`attributefix` 无 mcversion）；
+     占位符（`${mcversion}`、`@version@` 等）按版本时代默认（`jump-over-fences` 的 `${mcversion}` → 1.12.2）。
+   - 重映射 jar 跳过 `META-INF/*.SF|DSA|RSA|EC|SIG-*`：签名 jar（bad-mobs、enchdesc）改写类字节后不再报 `SHA-256 digest error`。
+   - `SidedProxy` 空值回退 `当前类$ClientProxy/$ServerProxy`；`EventBus` 监听器扫描/调用 catch Throwable 并打印 `event bus: listener skipped` / `handler ... failed`；
+     `FabricForgeLifecycle` 打印失败 cause 前 4 帧；`FabricSelfCheck` 输出 `type not loadable` 失败 cause。
+
+4. **shim 补齐**：`Configuration.hasCategory`、6 参 `getFloat(category,key,default,min,max,comment)`；`FMLPreInitializationEvent.getModLog()` 返回 log4j Logger；
+   `SimpleNetworkWrapper.registerMessage` 改为 1.12.2 真实 `void` 返回（同步改 `build_fabric.py` 内嵌 demo stub）；
+   `net/minecraftforge/fml/common/registry/ForgeRegistries` 旧包名别名转发 `net.minecraftforge.registries.ForgeRegistries`（bad-mobs）；
+   新事件类型 `PlayerEvent` / `PlayerInteractEvent` + `RightClickItem`（`getItemStack(): class_1799`、`getEntityPlayer(): class_1657`，Better Than Mending 监听类注册不再 skip）、`LivingEvent.LivingUpdateEvent`；
+   新 compile-stubs：`class_1320`(Attribute)、`class_6880`(Holder)、`class_5134`(Attributes)、`class_1657`(Player)，以及 `class_1297/1309/1311/1799/1922/1937/1959/243/2561/2680/5819` 扩充。
+
+5. **专用服务端的纯客户端模组降级**：`FabricForgeLifecycle` 在生命周期派发捕获 `NoClassDefFoundError/ClassNotFoundException`，缺失类是客户端专属宿主类
+   （`class_310` Minecraft、`class_437` Screen、`class_638` ClientLevel、`class_3042` KeyBinding 或 `net.minecraft.client.*`）时记
+   `forge lifecycle: <modid> (...): client-only on dedicated server, skipped at <phase> (missing ...; ran ...)` 并返回成功，不标记 FAILED。
+
+6. **验收（真实 Fabric 1.21.1 与 1.21.11 专用服务端，14 个真实 1.12.2 Forge 模组全量同挂）**：两宿主均 `smoke test: ok`。
+   - **完整生命周期通过 12/14**：ageing-spawners、ai-improvements、attributefix（`preInit`）、bad-mobs（`preInit>postInit`）、better-than-mending（`preInit>init>postInit`，`PlayerInteractEvent$RightClickItem` 监听器已注册）、
+     clear-water、clumps、jump-over-fences（`preInit>init`）、map-tooltip（0 handler 通过）、mob-sunscreen、nopoison-regen（nmpr）、particle-culling。
+   - **纯客户端 2/14 显式跳过（两宿主一致）**：enchdesc（`TooltipHandler.<clinit>` 取 `Minecraft.gameSettings.keyBindSneak` → missing `class_310`；修复了 VerifyError 后触到客户端边界）、
+     letmedespawn（缺 Mixin 框架警告 GUI 的监听器签名触发 `GuiScreen`=class_437 缺失）。
+   - `map-tooltip` 的 `Tooltip` 事件监听器在事件派发扫描时因客户端 `ClientLevel`(class_638) 被 skip（不拖垮服务端）；`type not loadable` 剩 5 条均为客户端类（`class_897` 粒子、`class_437`、`IRenderFactory`）或可选 CraftTweaker 依赖（`crafttweaker/IAction`）。
+   - `smoke_server.py` 内置期望类数同步为 5921（新增手写行后规则数：5921 个单类规则身份、23236 别名）。
+   - 未解决边界：宿主端真实客户端环境未实跑（纯客户端模组的工具提示/渲染未验证）；`EnchantmentDescriptions`/`LetMeDespawn` 需真实客户端才能继续；
+     其他已删/改形成员仍需逐个钩子（`LookControl.hasWanted`、`EntityList.getKey`、`ItemMonsterPlacer.getEntityIdFromItem`、`ItemStack.hurtAndBreak` 旧签名、`BaseSpawner.getEntityId/getPos`、`IBlockState.getMaterial`、药水 API 等）。
