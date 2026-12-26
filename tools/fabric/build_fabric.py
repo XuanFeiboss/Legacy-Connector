@@ -4,6 +4,8 @@
 One source tree builds one jar per Minecraft host version (Fabric host = the Minecraft version Fabric
 runs the game on):
     fabric/src/main/java                          shared mod + Forge 1.12.2 shim sources (host independent)
+    fabric/compile-stubs/java                     compile-only stubs named with host intermediary names
+                                                  (net/minecraft/class_2960 = ResourceLocation); never packaged
     fabric/hosts/<mc>/fabric.mod.json             per-host metadata (MC dependency, version)
     fabric/build/legacyconnector-fabric-<mc>-<ver>.jar   output, one per host
 
@@ -372,7 +374,13 @@ def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, 
     rule_dir = repo / "loader" / "src" / "main" / "java" / "org" / "kylebeep" / "legacyconnector" / "loader" / "rule"
     legacy_version = rule_dir.parent / "LegacyVersion.java"
     fabric_src = repo / "fabric" / "src" / "main" / "java"
-    sources = sorted(rule_dir.glob("*.java")) + [legacy_version] + sorted(fabric_src.rglob("*.java"))
+    stub_src = repo / "fabric" / "compile-stubs" / "java"
+    sources = (
+        sorted(rule_dir.glob("*.java"))
+        + [legacy_version]
+        + sorted(fabric_src.rglob("*.java"))
+        + sorted(stub_src.rglob("*.java"))
+    )
     if classes_dir.exists():
         shutil.rmtree(classes_dir)
     classes_dir.mkdir(parents=True)
@@ -419,7 +427,10 @@ def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, 
         )
         for root in (classes_dir, res):
             for path in sorted(p for p in root.rglob("*") if p.is_file()):
-                z.write(path, path.relative_to(root).as_posix())
+                rel = path.relative_to(root).as_posix()
+                if root == classes_dir and rel.startswith("net/minecraft/"):
+                    continue  # compile-only stub: the Fabric host provides the real net.minecraft.class_* class
+                z.write(path, rel)
     print(f"[{host_mc}] jar: {out_jar.relative_to(repo)} ({out_jar.stat().st_size / 1024:.0f} KiB)")
 
     # 5. self-check from the jar classpath
@@ -755,14 +766,39 @@ DEMOS = [
                 "import net.minecraftforge.fml.common.eventhandler.EventBus;\n"
                 "public class MinecraftForge { public static final EventBus EVENT_BUS = new EventBus(); }\n"
             ),
+            "net/minecraft/util/ResourceLocation.java": (
+                "package net.minecraft.util;\n"
+                "public class ResourceLocation {\n"
+                "    private final String ns, path;\n"
+                "    public ResourceLocation(String all) { int i = all.indexOf(':'); ns = i < 0 ? \"minecraft\" : all.substring(0, i); path = i < 0 ? all : all.substring(i + 1); }\n"
+                "    public ResourceLocation(String ns, String path) { this.ns = ns; this.path = path; }\n"
+                "    public String toString() { return ns + \":\" + path; }\n"
+                "    public boolean equals(Object o) { return o instanceof ResourceLocation r && r.toString().equals(toString()); }\n"
+                "    public int hashCode() { return toString().hashCode(); }\n"
+                "}\n"
+            ),
             "net/minecraftforge/registries/IForgeRegistryEntry.java": (
                 "package net.minecraftforge.registries;\n"
-                "public interface IForgeRegistryEntry<T> { String getRegistryName(); T setRegistryName(String name); }\n"
+                "import net.minecraft.util.ResourceLocation;\n"
+                "public interface IForgeRegistryEntry<T> {\n"
+                "    T setRegistryName(ResourceLocation name);\n"
+                "    ResourceLocation getRegistryName();\n"
+                "    default T setRegistryName(String name) { return setRegistryName(new ResourceLocation(name)); }\n"
+                "    default T setRegistryName(String modid, String path) { return setRegistryName(new ResourceLocation(modid, path)); }\n"
+                "}\n"
             ),
             "net/minecraftforge/registries/IForgeRegistry.java": (
                 "package net.minecraftforge.registries;\n"
                 "import java.util.Collection;\n"
-                "public interface IForgeRegistry<T> extends Iterable<T> { void register(T value); T getValue(String name); Collection<String> getKeys(); }\n"
+                "import net.minecraft.util.ResourceLocation;\n"
+                "public interface IForgeRegistry<T> extends Iterable<T> {\n"
+                "    void register(T value);\n"
+                "    T getValue(String name);\n"
+                "    T getValue(ResourceLocation name);\n"
+                "    boolean containsKey(ResourceLocation key);\n"
+                "    ResourceLocation getKey(T value);\n"
+                "    Collection<String> getKeys();\n"
+                "}\n"
             ),
             "net/minecraftforge/fml/common/registry/GameRegistry.java": (
                 "package net.minecraftforge.fml.common.registry;\n"
@@ -843,7 +879,7 @@ DEMOS = [
                 "    public static void onRegister(RegistryEvent.Register<LegacyForgeDemo.TestEntry> event) {\n"
                 "        seen++;\n"
                 "        LegacyForgeDemo.TestEntry extra = new LegacyForgeDemo.TestEntry();\n"
-                "        extra.setRegistryName(\"forgedemo:event_entry\");\n"
+                "        extra.setRegistryName(\"forgedemo\", \"event_entry\");\n"
                 "        event.getRegistry().register(extra);\n"
                 "    }\n"
                 "    @SubscribeEvent\n"
@@ -874,6 +910,7 @@ DEMOS = [
                 "import net.minecraftforge.fml.common.network.simpleimpl.IMessageHandler;\n"
                 "import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;\n"
                 "import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;\n"
+                "import net.minecraft.util.ResourceLocation;\n"
                 "import net.minecraftforge.common.ForgeModContainer;\n"
                 "import net.minecraftforge.common.ForgeVersion;\n"
                 "import net.minecraftforge.common.util.Constants;\n"
@@ -903,9 +940,9 @@ DEMOS = [
                 "    @Mod.Instance\n"
                 "    public static String instanceModId;\n"
                 "    public static class TestEntry implements IForgeRegistryEntry<TestEntry> {\n"
-                "        private String name;\n"
-                "        public String getRegistryName() { return name; }\n"
-                "        public TestEntry setRegistryName(String name) { this.name = name; return this; }\n"
+                "        private ResourceLocation name;\n"
+                "        public ResourceLocation getRegistryName() { return name; }\n"
+                "        public TestEntry setRegistryName(ResourceLocation name) { this.name = name; return this; }\n"
                 "    }\n"
                 "    public static class PingMsg implements IMessage {\n"
                 "        public static int handled = 0;\n"
@@ -946,7 +983,7 @@ DEMOS = [
                 "                + \",bus=\" + (bus != null);\n"
                 "        LOG.append(\"preInit(\").append(meta.getName()).append(\")\");\n"
                 "        MinecraftForge.EVENT_BUS.register(this);\n"
-                "        registryName = GameRegistry.register(new TestEntry(), \"forgedemo\", \"test_entry\").getRegistryName();\n"
+                "        registryName = GameRegistry.register(new TestEntry(), \"forgedemo\", \"test_entry\").getRegistryName().toString();\n"
                 "        SimpleNetworkWrapper network = NetworkRegistry.INSTANCE.newSimpleChannel(\"forgedemo\");\n"
                 "        network.registerMessage(PingHandler.class, PingMsg.class, 0, net.minecraftforge.fml.relauncher.Side.SERVER);\n"
                 "        network.sendToServer(new PingMsg());\n"
@@ -960,7 +997,13 @@ DEMOS = [
                 "        MinecraftForge.EVENT_BUS.post(new RegistryEvent.Register<TestEntry>(registry));\n"
                 "        int iterated = 0;\n"
                 "        for (TestEntry entry : registry) iterated++;\n"
-                "        eventSummary = \"seen=\" + RegisterWatcher.seen + \",keys=\" + registry.getKeys().size() + \",iter=\" + iterated;\n"
+                "        boolean valueOk = registry.getValue(new ResourceLocation(\"forgedemo\", \"test_entry\")) != null\n"
+                "                && registry.containsKey(new ResourceLocation(\"forgedemo\", \"event_entry\"))\n"
+                "                && registry.containsKey(new ResourceLocation(\"forgedemo:test_entry\"))\n"
+                "                && registry.getValue(new ResourceLocation(\"forgedemo\", \"missing\")) == null\n"
+                "                && new ResourceLocation(\"forgedemo\", \"test_entry\").equals(registry.getKey(registry.getValue(\"forgedemo:test_entry\")));\n"
+                "        eventSummary = \"seen=\" + RegisterWatcher.seen + \",keys=\" + registry.getKeys().size() + \",iter=\" + iterated\n"
+                "                + \",value=\" + (valueOk ? \"ok\" : \"bad\");\n"
                 "    }\n"
                 "    @Mod.EventHandler\n"
                 "    public void postInit(FMLPostInitializationEvent event) { LOG.append(\">postInit\"); }\n"

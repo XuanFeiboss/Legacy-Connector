@@ -140,6 +140,8 @@ public final class FabricLegacyMods {
         int classes = 0;
         int changed = 0;
         ClassFileRemapper.MemberMapper memberMapper = (owner, name, desc) -> members.remapMember(mod.sourceVersion(), owner, name, desc);
+        java.util.function.UnaryOperator<String> classMapper = name -> layer.translate(mod.sourceVersion(), name);
+        ClassFileRemapper.ConstructorRedirect redirects = constructorRedirects(classMapper);
         try (ZipFile in = new ZipFile(mod.jar().toFile()); ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(outJar))) {
             Enumeration<? extends ZipEntry> entries = in.entries();
             while (entries.hasMoreElements()) {
@@ -151,7 +153,7 @@ public final class FabricLegacyMods {
                 }
                 if (entry.getName().endsWith(".class")) {
                     classes++;
-                    byte[] remapped = ClassFileRemapper.remap(data, name -> layer.translate(mod.sourceVersion(), name), memberMapper);
+                    byte[] remapped = ClassFileRemapper.remap(data, classMapper, memberMapper, redirects);
                     if (remapped != data) {
                         changed++;
                         data = remapped;
@@ -163,6 +165,29 @@ public final class FabricLegacyMods {
             }
         }
         return new Served(mod, outJar, classes, changed);
+    }
+
+    /**
+     * 1.12.2 constructor calls whose constructor no longer exists on the Fabric host. Minecraft 1.21 made
+     * {@code ResourceLocation}'s constructors private and creates ids through static factories (intermediary
+     * names stable across 1.21.1 and 1.21.11): {@code method_60655} = Mojang {@code fromNamespaceAndPath(ns, path)},
+     * {@code method_60654} = Mojang {@code parse("ns:path")}. A 1.12.2 mod's {@code new ResourceLocation(...)} is
+     * rewritten to the matching factory (the remapper nops the {@code new}/{@code dup} and calls it with
+     * {@code invokestatic}). Only applied when ResourceLocation resolves to an intermediary {@code class_*} name.
+     */
+    private static ClassFileRemapper.ConstructorRedirect constructorRedirects(java.util.function.UnaryOperator<String> classMapper) {
+        String id = classMapper.apply("net/minecraft/util/ResourceLocation");
+        if (id == null || !id.startsWith("net/minecraft/class_")) return null;
+        return (owner, desc) -> {
+            if (!owner.equals("net/minecraft/util/ResourceLocation")) return null;
+            if (desc.equals("(Ljava/lang/String;Ljava/lang/String;)V")) {
+                return new String[]{"method_60655", "(Ljava/lang/String;Ljava/lang/String;)L" + id + ";"};
+            }
+            if (desc.equals("(Ljava/lang/String;)V")) {
+                return new String[]{"method_60654", "(Ljava/lang/String;)L" + id + ";"};
+            }
+            return null;
+        };
     }
 
     /** Appends a URL to Knot's dynamic URL loader ({@code KnotClassLoader.addUrlFwd}) so the game loader can load from it. */

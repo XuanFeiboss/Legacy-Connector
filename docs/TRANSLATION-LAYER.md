@@ -347,3 +347,17 @@ Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6
 （`Loader.instance().getModContainer(...)`、`IEventBus` 赋值、`ForgeModContainer` 字段读、`Constants.NBT`、`FMLLog.info` 输出
 `forgedemo preInit: side=SERVER`、`RegistryEvent.Register<TestEntry>` post 后 `RegisterWatcher` 通过 `event.getRegistry().register(...)`
 注册第二个条目、`IForgeRegistry` for-each 迭代 2 项、`@Mod.EventBusSubscriber` 类计数 1 → 2）。
+
+---
+
+## 1.12.2 修补（第三轮）：ResourceLocation 类型签名与构造器重定向
+
+目标：让 1.12.2 模组按真实 API 写 `new ResourceLocation(ns, path)`、`getRegistryName()`、`registry.getValue(rl)` 也能在 1.21.1 / 1.21.11 宿主上跑。
+
+1. **编译期 intermediary stub**：`fabric/compile-stubs/java/net/minecraft/class_2960.java` 是宿主 `class_2960`（1.21 的 `ResourceLocation`）在 javac 眼里的样子，只声明三个静态工厂 `method_60655(String,String)` / `method_60654(String)` / `method_12829(String)`；`build_fabric.py` 把它加入 javac 源列表，打 jar 时跳过 `classes/` 下的 `net/minecraft/` 前缀（jar 内无泄漏；shim 里 `IForgeRegistryEntry` / `IForgeRegistry` 以 `class_2960` 为参数类型，运行时由 Knot 加载宿主真类）。
+2. **注册表 shim 回归 1.12.2 真实签名**：`setRegistryName(ResourceLocation)`、`setRegistryName(String,String)` / `(String)`、`getRegistryName(): ResourceLocation`、`IForgeRegistry.getValue(ResourceLocation)`、`containsKey(ResourceLocation)`、`getKey(T): ResourceLocation`；`GameRegistry` 侧用 `class_2960.toString()` 归一成字符串键，内部表仍是字符串键内存注册表。
+3. **`ClassFileRemapper` 两处补齐**：
+   - **类自身描述符**：`field_info`/`method_info` 的 `descriptor_index` 不在 `NameAndType` 里，追加 `CONSTANT_Utf8` 后就地改索引；
+   - **构造器 → 静态工厂**：宿主 `class_2960` 的 `(String,String)` / `(String)` 构造器是 `private`，直接 `new` 会 `IllegalAccessError`。`FabricLegacyMods.constructorRedirects(classMapper)` 注册两条重定向，remapper 在 Code 属性里把 `new X; dup; args; invokespecial X.<init>` 等长改写成 `nop nop nop; nop; args; invokestatic method_60655 / method_60654`（`instructionLength` 覆盖全量 JVM 指令含 `tableswitch/lookupswitch/wide`；只走直线代码；重写后的常量池视图 `poolUtf8` 同时看原始 Utf8 与新追加 Utf8，修复 `ArrayIndexOutOfBoundsException`）。
+4. **演示模组** `legacy-demo-forge-1.12.2.jar`：`TestEntry` 写成 `implements IForgeRegistryEntry<TestEntry>`（`ResourceLocation` 类型的 `getRegistryName/setRegistryName`），`init` 里 `new ResourceLocation("forgedemo","test_entry")`、`new ResourceLocation("forgedemo:test_entry")`、`getValue/containsKey/getKey` 与 1-arg 构造器全部走通；`RegisterWatcher` 用 `setRegistryName("forgedemo","event_entry")` 在 `RegistryEvent.Register` 里注册。
+5. **验证**：双宿主 `build_fabric.py` 通过（javac 60 sources，self-check `ok (14 translations + 2 fallbacks + 9 members)`）；`smoke_server.py --mc 1.21.1` 与 `--mc 1.21.11` 均 `smoke test (…): ok`，report 行以 `event=seen=1,keys=2,iter=2,value=ok` 结尾；`javap -c` 确认 remapped `LegacyForgeDemo` 中 `new ResourceLocation("forgedemo:test_entry")` 已是 `nop; ldc; invokestatic method_60654`、双参形式已是 `ldc; ldc; invokestatic method_60655`。

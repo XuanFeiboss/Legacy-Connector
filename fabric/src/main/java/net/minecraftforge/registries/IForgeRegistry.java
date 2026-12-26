@@ -8,9 +8,9 @@ import java.util.Collection;
  * registry so {@code findRegistry(...).getValue} round-trips and {@code RegistryEvent.Register}
  * handlers type-check.
  *
- * <p>The real 1.12.2 interface extends {@code Iterable<V>}; mods do for-each over a registry, so the
- * shim extends it too. The name-keyed surface (String instead of {@code ResourceLocation}) stands in
- * until the stand-in layer supplies the Minecraft types.</p>
+ * <p>1.12.2's lookups take {@code ResourceLocation}; the shim declares those with the compile-only
+ * intermediary stub {@code net.minecraft.class_2960} (see {@link IForgeRegistryEntry}) and routes them
+ * to the String-keyed store. The real 1.12.2 interface extends {@code Iterable<V>}; the shim does too.</p>
  */
 public interface IForgeRegistry<T> extends Iterable<T> {
     /** Registers a value under its {@link IForgeRegistryEntry#getRegistryName()}, else ignores it. */
@@ -33,8 +33,34 @@ public interface IForgeRegistry<T> extends Iterable<T> {
         }
     }
 
-    /** The value registered under {@code name}, or null. */
+    /** The value registered under {@code name} ({@code "modid:path"}), or null. */
     T getValue(String name);
+
+    /** 1.12.2 lookup by ResourceLocation. */
+    default T getValue(net.minecraft.class_2960 name) {
+        return name == null ? null : getValue(name.toString());
+    }
+
+    /** True when {@code name} is registered (1.12.2 {@code containsKey}). */
+    default boolean containsKey(String name) {
+        return name != null && getValue(name) != null;
+    }
+
+    /** 1.12.2 {@code containsKey(ResourceLocation)}. */
+    default boolean containsKey(net.minecraft.class_2960 name) {
+        return name != null && containsKey(name.toString());
+    }
+
+    /** 1.12.2 {@code getKey(value)}: the registry name of a value, or null. */
+    default net.minecraft.class_2960 getKey(T value) {
+        if (value == null) return null;
+        for (java.util.Map.Entry<String, T> entry : getEntries()) {
+            if (entry.getValue() == value || entry.getValue().equals(value)) {
+                return net.minecraft.class_2960.method_60654(entry.getKey());
+            }
+        }
+        return null;
+    }
 
     /** Every registered name. */
     Collection<String> getKeys();

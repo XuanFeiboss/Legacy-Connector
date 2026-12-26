@@ -29,7 +29,8 @@ public final class GameRegistry {
         @Override
         public synchronized void register(T value) {
             if (value instanceof IForgeRegistryEntry<?> entry) {
-                String name = entry.getRegistryName();
+                net.minecraft.class_2960 registryName = entry.getRegistryName();
+                String name = registryName == null ? null : registryName.toString();
                 if (name != null && !name.isEmpty()) values.put(name, value);
             }
         }
@@ -88,7 +89,7 @@ public final class GameRegistry {
     /** The registry name of a value, or a generated {@code legacyconnector:<class>} placeholder. */
     private static String nameOf(Object value) {
         if (value instanceof IForgeRegistryEntry<?> entry && entry.getRegistryName() != null) {
-            return entry.getRegistryName();
+            return entry.getRegistryName().toString();
         }
         return "legacyconnector:" + value.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT);
     }
