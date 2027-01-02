@@ -37,4 +37,80 @@ public class PlayerInteractEvent extends PlayerEvent {
             super(player, itemStack);
         }
     }
+
+    @Cancelable
+    public static class RightClickBlock extends PlayerInteractEvent {
+        private final net.minecraft.class_2338 pos;
+
+        public RightClickBlock() {
+            this(null, null, null);
+        }
+
+        public RightClickBlock(class_1657 player, net.minecraft.class_2338 pos, class_1799 itemStack) {
+            super(player, itemStack);
+            this.pos = pos;
+        }
+
+        public net.minecraft.class_2338 getPos() {
+            return pos;
+        }
+    }
+
+    @Cancelable
+    public static class LeftClickBlock extends PlayerInteractEvent {
+        private final net.minecraft.class_2338 pos;
+
+        public LeftClickBlock() {
+            this(null, null, null);
+        }
+
+        public LeftClickBlock(class_1657 player, net.minecraft.class_2338 pos, class_1799 itemStack) {
+            super(player, itemStack);
+            this.pos = pos;
+        }
+
+        public net.minecraft.class_2338 getPos() {
+            return pos;
+        }
+    }
+
+    @Cancelable
+    public static class LeftClickEmpty extends PlayerInteractEvent {
+        public LeftClickEmpty() {
+            super();
+        }
+
+        public LeftClickEmpty(class_1657 player, class_1799 itemStack) {
+            super(player, itemStack);
+        }
+    }
+
+    @Cancelable
+    public static class EntityInteract extends PlayerInteractEvent {
+        private final net.minecraft.class_1297 target;
+
+        public EntityInteract() {
+            this(null, null, null);
+        }
+
+        public EntityInteract(class_1657 player, class_1799 itemStack, net.minecraft.class_1297 target) {
+            super(player, itemStack);
+            this.target = target;
+        }
+
+        public net.minecraft.class_1297 getTarget() {
+            return target;
+        }
+    }
+
+    @Cancelable
+    public static class EntityInteractSpecific extends EntityInteract {
+        public EntityInteractSpecific() {
+            super();
+        }
+
+        public EntityInteractSpecific(class_1657 player, class_1799 itemStack, net.minecraft.class_1297 target) {
+            super(player, itemStack, target);
+        }
+    }
 }

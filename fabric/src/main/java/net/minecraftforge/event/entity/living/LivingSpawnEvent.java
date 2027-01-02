@@ -21,6 +21,12 @@ public class LivingSpawnEvent extends Event {
         return world;
     }
 
+    public static class CheckSpawn extends LivingSpawnEvent {
+        public CheckSpawn(class_1937 world) {
+            super(world);
+        }
+    }
+
     public static class SpecialSpawn extends LivingSpawnEvent {
         private final class_1917 spawner;
 

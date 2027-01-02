@@ -23,6 +23,10 @@ public final class GameRegistry {
 
     private GameRegistry() {}
 
+    /** Forge 1.12.2 world generator registration (accepted, not invoked by the Fabric host). */
+    public static void registerWorldGenerator(net.minecraftforge.fml.common.IWorldGenerator generator, int modGenerationWeight) {
+    }
+
     private static final class NamedRegistry<T> implements IForgeRegistry<T> {
         private final Map<String, T> values = new LinkedHashMap<>();
 

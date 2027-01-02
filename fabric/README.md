@@ -299,7 +299,7 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricPreLaunch.java` | `PreLaunchEntrypoint.onPreLaunch()`：建翻译层、打宿主版本、调 `FabricLegacyMods.serveAll` |
 | `src/main/java/.../fabric/FabricTranslationLayer.java` | 用 `HostBinding.fabric` 构建 `TranslationLayer` 并单例持有（DCL） |
 | `src/main/java/.../fabric/FabricHostNames.java` | 读 `host.txt`（宿主版本）与 `host-intermediary.tsv`（canonical → 宿主 intermediary 类表） |
-| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员；`remapFieldGetter` 读 `forward/1.12.2/field-getters.tsv` 把宿主没有的字段读改到同值类型 getter；`METHOD_HOOKS/FIELD_GET_HOOKS/FIELD_PUT_HOOKS` 33 条形状变更钩子（`hook()` 查表，支持 SRG 与 Forge MCP 名） |
+| `src/main/java/.../fabric/FabricHostMembers.java` | 成员名腿：SRG → canonical 1.21.1（读 `forward/1.12.2/srg-canonical.tsv` + `srg-canonical-extra.tsv`）→ 宿主 intermediary（读 `host-intermediary-members.tsv`，直接查不到时沿 `host-supers.tsv` 超类/接口链 BFS）；`remapInheritedMember` 解析模组类从 MC 超类继承、却用自身类名引用的成员；`remapFieldGetter` 读 `forward/1.12.2/field-getters.tsv` 把宿主没有的字段读改到同值类型 getter；`METHOD_HOOKS/FIELD_GET_HOOKS/FIELD_PUT_HOOKS` 81 条形状变更钩子（`hook()` 查表，支持 SRG 与 Forge MCP 名） |
 | `tools/compat/srg_canonical.py` | 生成 `srg-canonical.tsv`：SRG → 1.16.5/1.14.4 intermediary → canonical 1.21.1 Mojang 名（带 `@owner` 消歧与 1.14.4 回退；两趟解析 client.txt） |
 | `tools/compat/host_supers.py` | 生成 `fabric/host-supers.tsv`：读 1.21.1 服务端 jar + 客户端 jar（做额外 jar 参数传入）类头 + Mojang client mappings + Yarn，写出 8,262 个 canonical 类 → 直接超类/接口 |
 | `src/main/java/.../fabric/FabricLegacyMods.java` | legacy Forge 模组发现（`mcmod.info`）、重映射 jar（类 + 成员）、挂 Knot 类加载器 |
@@ -307,7 +307,7 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
 | `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook；生命周期抛客户端专属类缺失（class_310/437/638/3042）时记 `client-only on dedicated server, skipped at <phase>` 并继续 |
 | `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、注册表、网络），纯 JDK、与 MC 版本无关 |
-| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter + 27 条钩子断言、45 条钩子规则：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter、钩子路由；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
+| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter + 27 条钩子断言、81 条钩子规则：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter、钩子路由；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
 | `tools/fabric/build_fabric.py` | 构建脚本：canonical 表 → 宿主过滤 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`；`--extra-jar PATH` 注入下载的真实旧版模组、`--expect TEXT` / `--expect-file PATH` 追加断言） |
 
@@ -333,3 +333,11 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 - **只在专用服务端验证过**（Fabric 1.21.1 + Fabric 1.21.11，离线平坦世界）；客户端（含 mixin 环境）未实跑。
 - `Class.forName` 探针只用于自测（`probe.txt` 由演示 jar 自带），不是模组入口机制。
 - 新宿主（1.21.2 … 1.21.10、26.x 等，只要该版本有 Yarn mergedv2）：加 `fabric/hosts/<mc>/fabric.mod.json` 并 `--mc <mc>` 即可出 jar；若该版本的 Fabric 不再是 intermediary 命名空间（未验证）则需另做。
+
+## Fapcraft 1.12.2 适配（第九轮）
+
+真实 1.12.2 Forge 模组 `Fapcraft 1.12.2 v1.1.jar`（`sexmod` + 内置 `geckolib3`）在 Fabric 1.21.1 / 1.21.11 专用服务端均完成 Forge 生命周期
+（`sexmod: preInit>init>postInit>serverStarting`，`geckolib3: preInit>init`），冒烟 `smoke test: ok`。新增：`Item/Block/SoundEvent` 构造与注册钩子、
+护甲材料常量兼容、1.21.11 `DirectionProperty→EnumProperty` 回退与 `InteractionResultHolder` shim、`launchwrapper/Launch`、Unsafe `DedicatedServer`
+启动探测、Forge 事件类型 shim 全量补齐（事件总线无 `listener skipped`）。自检 `81 hook rules / 27 hook assertions`。
+详细清单见 `docs/TRANSLATION-LAYER.md`「1.12.2 修补（第九轮）」。

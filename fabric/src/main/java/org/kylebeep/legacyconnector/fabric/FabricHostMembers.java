@@ -60,6 +60,8 @@ public final class FabricHostMembers {
     public static final String SUPERS_RESOURCE = "legacyconnector/fabric/host-supers.tsv";
     /** Classpath location of the committed canonical field -> canonical getter redirect table. */
     public static final String FIELD_GETTERS_RESOURCE = "legacyconnector/forward/1.12.2/field-getters.tsv";
+    /** Classpath location of final non-static host method names (a legacy override cannot take their name). */
+    public static final String FINAL_METHODS_RESOURCE = "legacyconnector/fabric/final-host-methods.txt";
 
     /**
      * Bridge class inside this jar whose static methods implement {@link ClassFileRemapper.HookRedirect}:
@@ -125,7 +127,65 @@ public final class FabricHostMembers {
             "blockStateMaterial|(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/world/level/material/Material;",
             // Biome.getSpawnableList(MobCategory) is MobSpawnSettings on the host: empty list keeps legacy loops safe.
             "net/minecraft/world/level/biome/Biome|getMobs|(Lnet/minecraft/world/entity/MobCategory;)Ljava/util/List;",
-            "biomeGetMobs|(Lnet/minecraft/world/level/biome/Biome;Lnet/minecraft/world/entity/MobCategory;)Ljava/util/List;");
+            "biomeGetMobs|(Lnet/minecraft/world/level/biome/Biome;Lnet/minecraft/world/entity/MobCategory;)Ljava/util/List;",
+            // 1.12.2 Potion name/colour setters (host MobEffect fields are private/immutable; hooks return receiver).
+            "net/minecraft/world/effect/MobEffect|setPotionName|(Ljava/lang/String;)Lnet/minecraft/world/effect/MobEffect;",
+            "mobEffectSetPotionName|(Lnet/minecraft/world/effect/MobEffect;Ljava/lang/String;)Lnet/minecraft/world/effect/MobEffect;",
+            "net/minecraft/world/effect/MobEffect|setBeneficial|(II)Lnet/minecraft/world/effect/MobEffect;",
+            "mobEffectSetBeneficial|(Lnet/minecraft/world/effect/MobEffect;II)Lnet/minecraft/world/effect/MobEffect;",
+            // Forge 1.12.2 patched PotionType (host Potion class_1842) to implement IForgeRegistryEntry.
+            "net/minecraft/world/item/alchemy/Potion|setRegistryName|(Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "potionTypeSetRegistryName|(Ljava/lang/Object;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/item/alchemy/Potion|setRegistryName|(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "potionTypeSetRegistryNameId|(Ljava/lang/Object;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/item/alchemy/Potion|getRegistryName|()Lnet/minecraft/resources/ResourceLocation;",
+            "potionTypeGetRegistryName|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;",
+            // Host PotionBrewing is data-driven (no runtime addMix); legacy potion mixes are accepted as no-op.
+            "net/minecraft/world/item/alchemy/PotionBrewing|addMix|(Lnet/minecraft/world/item/alchemy/Potion;Lnet/minecraft/world/item/Item;Lnet/minecraft/world/item/alchemy/Potion;)V",
+            "potionBrewingAddMix|(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V",
+            // Removed 1.12.2 Item builder methods (creative tab / translation key).
+            "net/minecraft/world/item/Item|setCreativeTab|(Lnet/minecraft/world/item/CreativeModeTab;)Lnet/minecraft/world/item/Item;",
+            "itemSetCreativeTab|(Lnet/minecraft/world/item/Item;Lnet/minecraft/world/item/CreativeModeTab;)Lnet/minecraft/world/item/Item;",
+            "net/minecraft/world/item/Item|setTranslationKey|(Ljava/lang/String;)Lnet/minecraft/world/item/Item;",
+            "itemSetTranslationKey|(Lnet/minecraft/world/item/Item;Ljava/lang/String;)Lnet/minecraft/world/item/Item;",
+            "net/minecraft/world/item/Item|setMaxStackSize|(I)Lnet/minecraft/world/item/Item;",
+            "itemSetMaxStackSizeChain|(Lnet/minecraft/world/item/Item;I)Lnet/minecraft/world/item/Item;",
+            "net/minecraft/world/item/Item|setMaxDamage|(I)Lnet/minecraft/world/item/Item;",
+            "itemSetMaxDamageChain|(Lnet/minecraft/world/item/Item;I)Lnet/minecraft/world/item/Item;",
+            "net/minecraft/world/item/Item|addPropertyOverride|(Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/world/item/ItemPropertyFunction;)V",
+            "itemAddPropertyOverride|(Lnet/minecraft/world/item/Item;Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/world/item/ItemPropertyFunction;)V",
+            // EntityDataAccessor record accessor replaced DataParameter.getSerializer().
+            "net/minecraft/network/syncher/EntityDataAccessor|getSerializer|()Lnet/minecraft/network/syncher/EntityDataSerializer;",
+            "entityDataAccessorGetSerializer|(Lnet/minecraft/network/syncher/EntityDataAccessor;)Lnet/minecraft/network/syncher/EntityDataSerializer;",
+            // Forge 1.12.2 patched Item and Block to implement IForgeRegistryEntry.
+            "net/minecraft/world/item/Item|setRegistryName|(Ljava/lang/String;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetName2|(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/item/Item|setRegistryName|(Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetName|(Ljava/lang/Object;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/item/Item|setRegistryName|(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetNameId|(Ljava/lang/Object;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/item/Item|getRegistryName|()Lnet/minecraft/resources/ResourceLocation;",
+            "registryNameOf|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;",
+            "net/minecraft/world/level/block/Block|setRegistryName|(Ljava/lang/String;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetName2|(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/level/block/Block|setRegistryName|(Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetName|(Ljava/lang/Object;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/level/block/Block|setRegistryName|(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetNameId|(Ljava/lang/Object;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/world/level/block/Block|getRegistryName|()Lnet/minecraft/resources/ResourceLocation;",
+            "registryNameOf|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;",
+            "net/minecraft/world/level/block/Block|setTranslationKey|(Ljava/lang/String;)Lnet/minecraft/world/level/block/Block;",
+            "blockSetTranslationKey|(Lnet/minecraft/world/level/block/Block;Ljava/lang/String;)Lnet/minecraft/world/level/block/Block;",
+            // Forge 1.12.2 patched SoundEvent to implement IForgeRegistryEntry (generic erasure -> Object).
+            "net/minecraft/sounds/SoundEvent|setRegistryName|(Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetName|(Ljava/lang/Object;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/sounds/SoundEvent|setRegistryName|(Ljava/lang/String;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetName2|(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/sounds/SoundEvent|setRegistryName|(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "registryEntrySetNameId|(Ljava/lang/Object;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraftforge/registries/IForgeRegistryEntry;",
+            "net/minecraft/sounds/SoundEvent|getRegistryName|()Lnet/minecraft/resources/ResourceLocation;",
+            "registryNameOf|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;");
+    // MobEffects constants are read through FIELD_GET_HOOKS below (host fields are Holder<MobEffect>).
 
     private static final Map<String, String> FIELD_GET_HOOKS = hookMap(
             // Entity.motionX/Y/Z were folded into getDeltaMovement() (x/y/z components of the Vec3).
@@ -165,7 +225,24 @@ public final class FabricHostMembers {
             "experienceOrbValue|(Lnet/minecraft/world/entity/ExperienceOrb;)I",
             // LookControl no longer stores the 1.12.2 hasWanted flag; LegacyHooks keeps it per instance.
             "net/minecraft/world/entity/ai/control/LookControl|hasWanted|Z",
-            "lookControlHasWanted|(Lnet/minecraft/world/entity/ai/control/LookControl;)Z");
+            "lookControlHasWanted|(Lnet/minecraft/world/entity/ai/control/LookControl;)Z",
+            // 1.12.2 MobEffects held MobEffect constants; host fields are Holder<MobEffect>.
+            "net/minecraft/world/effect/MobEffects|CONFUSION|Lnet/minecraft/world/effect/MobEffect;",
+            "mobEffectConfusion|()Lnet/minecraft/world/effect/MobEffect;",
+            "net/minecraft/world/effect/MobEffects|LEVITATION|Lnet/minecraft/world/effect/MobEffect;",
+            "mobEffectLevitation|()Lnet/minecraft/world/effect/MobEffect;",
+            // 1.12.2 Item.maxStackSize was a mutable int field; host Item uses data components.
+            "net/minecraft/world/item/Item|maxStackSize|I", "itemGetMaxStackSize|(Lnet/minecraft/world/item/Item;)I",
+            // 1.21.11 removed EntityDataSerializers.OPTIONAL_UUID; 1.21.1 still has it.
+            "net/minecraft/network/syncher/EntityDataSerializers|OPTIONAL_UUID|Lnet/minecraft/network/syncher/EntityDataSerializer;",
+            "entityDataSerializerOptionalUuid|()Lnet/minecraft/network/syncher/EntityDataSerializer;",
+            // 1.12.2 ItemArmor.ArmorMaterial enum constants; host ArmorMaterials holds material instances (or Holders).
+            "net/minecraft/world/item/ArmorMaterial|LEATHER|Lnet/minecraft/world/item/ArmorMaterial;", "armorMaterialLeather|()Lnet/minecraft/world/item/ArmorMaterial;",
+            "net/minecraft/world/item/ArmorMaterial|CHAIN|Lnet/minecraft/world/item/ArmorMaterial;", "armorMaterialChain|()Lnet/minecraft/world/item/ArmorMaterial;",
+            "net/minecraft/world/item/ArmorMaterial|IRON|Lnet/minecraft/world/item/ArmorMaterial;", "armorMaterialIron|()Lnet/minecraft/world/item/ArmorMaterial;",
+            "net/minecraft/world/item/ArmorMaterial|GOLD|Lnet/minecraft/world/item/ArmorMaterial;", "armorMaterialGold|()Lnet/minecraft/world/item/ArmorMaterial;",
+            "net/minecraft/world/item/ArmorMaterial|DIAMOND|Lnet/minecraft/world/item/ArmorMaterial;", "armorMaterialDiamond|()Lnet/minecraft/world/item/ArmorMaterial;",
+            "net/minecraft/world/item/ArmorMaterial|TURTLE|Lnet/minecraft/world/item/ArmorMaterial;", "armorMaterialTurtle|()Lnet/minecraft/world/item/ArmorMaterial;");
 
     private static final Map<String, String> FIELD_PUT_HOOKS = hookMap(
             // motionX/Y/Z writes -> Entity.setDeltaMovement(x, y, z), keeping the other two components.
@@ -186,23 +263,27 @@ public final class FabricHostMembers {
             "setExperienceOrbValue|(Lnet/minecraft/world/entity/ExperienceOrb;I)V",
             // LookControl.hasWanted write -> LegacyHooks per-instance state.
             "net/minecraft/world/entity/ai/control/LookControl|hasWanted|Z",
-            "setLookControlHasWanted|(Lnet/minecraft/world/entity/ai/control/LookControl;Z)V");
+            "setLookControlHasWanted|(Lnet/minecraft/world/entity/ai/control/LookControl;Z)V",
+            // 1.12.2 Item.maxStackSize write -> LegacyHooks per-instance state.
+            "net/minecraft/world/item/Item|maxStackSize|I", "itemSetMaxStackSize|(Lnet/minecraft/world/item/Item;I)V");
 
     private final Map<String, String> srgToCanonical;
     private final Map<String, String> canonicalToIntermediary;
     private final Map<String, List<String>> directSupers;
     private final Map<String, String> fieldGetters;
     private final Map<String, String> canonicalClassesToHost;
+    private final Set<String> finalHostMethods;
     private final TranslationLayer layer;
 
     private FabricHostMembers(Map<String, String> srgToCanonical, Map<String, String> canonicalToIntermediary,
             Map<String, List<String>> directSupers, Map<String, String> fieldGetters,
-            Map<String, String> canonicalClassesToHost, TranslationLayer layer) {
+            Map<String, String> canonicalClassesToHost, Set<String> finalHostMethods, TranslationLayer layer) {
         this.srgToCanonical = srgToCanonical;
         this.canonicalToIntermediary = canonicalToIntermediary;
         this.directSupers = directSupers;
         this.fieldGetters = fieldGetters;
         this.canonicalClassesToHost = canonicalClassesToHost;
+        this.finalHostMethods = finalHostMethods;
         this.layer = layer;
     }
 
@@ -210,8 +291,22 @@ public final class FabricHostMembers {
     public static FabricHostMembers load(TranslationLayer layer) {
         Map<String, String> srg = new HashMap<>(loadTsv(SRG_RESOURCE));
         srg.putAll(loadTsvOptional(SRG_EXTRA_RESOURCE));
+        Set<String> finals = new HashSet<>();
+        try (InputStream in = FabricHostMembers.class.getClassLoader().getResourceAsStream(FINAL_METHODS_RESOURCE)) {
+            if (in != null) {
+                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {
+                    if (!line.isBlank() && !line.startsWith("#")) finals.add(line.trim());
+                }
+            }
+        } catch (IOException ignored) {
+        }
         return new FabricHostMembers(Map.copyOf(srg), loadTsv(INTERMEDIARY_RESOURCE), loadSupers(),
-                loadTsvOptional(FIELD_GETTERS_RESOURCE), FabricHostNames.load(), layer);
+                loadTsvOptional(FIELD_GETTERS_RESOURCE), FabricHostNames.load(), Set.copyOf(finals), layer);
+    }
+
+    /** True when the host declares a final non-static method with this intermediary name. */
+    public boolean isFinalHostMethod(String mappedName) {
+        return mappedName != null && finalHostMethods.contains(mappedName);
     }
 
     /**
@@ -221,8 +316,15 @@ public final class FabricHostMembers {
      * interfaces are searched.
      */
     public String remapMember(String sourceVersion, String owner, String name, String desc) {
-        if (!(name.startsWith("func_") || name.startsWith("field_"))) return null;
         String canonicalOwner = layer.canonical(sourceVersion, owner);
+        if (!(name.startsWith("func_") || name.startsWith("field_"))) {
+            // MCP-named constants that kept their name (enum constants like EnumCreatureType.CREATURE ->
+            // MobCategory.CREATURE) resolve through the canonical member table when the owner is a
+            // translated Minecraft class; mod-defined members (owner canonical == owner) are never touched.
+            if (canonicalOwner.equals(owner)) return null;
+            String canonicalDesc = rewriteDescriptor(desc, n -> layer.canonical(sourceVersion, n));
+            return lookup(canonicalOwner, name, canonicalDesc);
+        }
         return resolve(sourceVersion, canonicalOwner, name, desc);
     }
 
@@ -273,8 +375,9 @@ public final class FabricHostMembers {
      */
     public String[] hook(String sourceVersion, String kind, String owner, String name, String desc) {
         boolean srgName = name.startsWith("func_") || name.startsWith("field_");
-        // Forge API method names are MCP names, not SRG; the IForgeRegistryEntry.Impl hooks match those directly.
-        if (owner == null || (!srgName && !owner.startsWith("net/minecraftforge/"))) return null;
+        // Forge API method names are MCP names, not SRG; hooks match Minecraft Forge-patched API members
+        // (e.g. PotionType.setRegistryName) and Forge classes by exact canonical key.
+        if (owner == null) return null;
         Map<String, String> table = switch (kind) {
             case "method" -> METHOD_HOOKS;
             case "get" -> FIELD_GET_HOOKS;
@@ -286,12 +389,34 @@ public final class FabricHostMembers {
         String canonicalName = srgToCanonical.get(name + '@' + canonicalOwner);
         if (canonicalName == null) canonicalName = srgToCanonical.get(name);
         if (canonicalName == null) {
-            if (srgName) return null;
+            boolean biomeGet = kind.equals("get") && "net/minecraft/world/level/biome/Biomes".equals(canonicalOwner);
+            if (srgName && !biomeGet) return null;
             canonicalName = name; // MCP-named Forge API member: the hook table is keyed by the MCP name
         }
         UnaryOperator<String> canonical = n -> layer.canonical(sourceVersion, n);
         String canonicalDesc = rewriteDescriptor(desc, canonical);
         String keySuffix = '|' + canonicalName + '|' + canonicalDesc;
+        // 1.12.2 Biomes.* were raw Biome instances; the host Biomes only holds ResourceKey<Biome> constants.
+        // Reads of the old fields answer a stand-in Biome so legacy biome-list setup does not fail linkage.
+        if (kind.equals("get") && "net/minecraft/world/level/biome/Biomes".equals(canonicalOwner)
+                && "Lnet/minecraft/world/level/biome/Biome;".equals(canonicalDesc)) {
+            return new String[]{HOOK_CLASS, "biomeDummy", "()Lnet/minecraft/class_1959;"};
+        }
+            // 1.12.2 PotionTypes.* were raw PotionType instances; the host Potions only holds Holder<MobEffect>.
+        if (kind.equals("get") && "net/minecraft/world/item/alchemy/Potions".equals(canonicalOwner)
+                && "Lnet/minecraft/world/item/alchemy/Potion;".equals(canonicalDesc)) {
+            return new String[]{HOOK_CLASS, "potionDummy", "()Lnet/minecraft/class_1842;"};
+        }
+        // 1.12.2 Blocks.RED_FLOWER was a single BlockFlower; the host split it into per-flower blocks.
+        if (kind.equals("get") && "net/minecraft/world/level/block/Blocks".equals(canonicalOwner)
+                && "Lnet/minecraft/world/level/block/FlowerBlock;".equals(canonicalDesc)) {
+            return new String[]{HOOK_CLASS, "flowerBlockDummy", "()Lnet/minecraft/class_2356;"};
+        }
+        // 1.12.2 CreativeTabs.* were singleton instances; the host ItemGroups class holds different tabs.
+        if (kind.equals("get") && "net/minecraft/world/item/CreativeModeTab".equals(canonicalOwner)
+                && "Lnet/minecraft/world/item/CreativeModeTab;".equals(canonicalDesc)) {
+            return new String[]{HOOK_CLASS, "creativeTabDummy", "()Lnet/minecraft/class_1761;"};
+        }
         String declaringOwner = findAlongSupers(canonicalOwner, keySuffix, table);
         if (declaringOwner == null) return null;
         String spec = table.get(declaringOwner + keySuffix);
@@ -370,6 +495,30 @@ public final class FabricHostMembers {
     /** Number of canonical classes with a hierarchy row loaded (for the self-check / log). */
     public int supersRows() {
         return directSupers.size();
+    }
+
+    /**
+     * For each client-only host intermediary class, its direct supertypes mapped to host names (canonical names
+     * for classes that have no host intermediary row), so dedicated-server placeholder stubs can preserve the
+     * type relationships and interface implementations the verifier checks.
+     */
+    public Map<String, List<String>> clientStubSupertypes(Set<String> hostInternals) {
+        Map<String, String> inverse = new HashMap<>();
+        canonicalClassesToHost.forEach((canonical, host) -> inverse.putIfAbsent(host, canonical));
+        Map<String, List<String>> out = new HashMap<>();
+        for (String internal : hostInternals) {
+            String canonical = inverse.get(internal);
+            if (canonical == null) canonical = internal;
+            List<String> supers = directSupers.get(canonical);
+            List<String> mapped = new java.util.ArrayList<>();
+            if (supers != null) {
+                for (String superCanonical : supers) {
+                    mapped.add(canonicalClassesToHost.getOrDefault(superCanonical, superCanonical));
+                }
+            }
+            out.put(internal, mapped);
+        }
+        return out;
     }
 
     /** Descriptor rewrite kept here so callers do not need ClassFileRemapper's helper. */

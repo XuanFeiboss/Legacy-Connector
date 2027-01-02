@@ -18,4 +18,8 @@ public final class NetworkRegistry {
     public SimpleNetworkWrapper newSimpleChannel(String name, String protocolVersion) {
         return new SimpleNetworkWrapper(name);
     }
+
+    /** 1.12.2 GUI handler registration (client/server GUI routing is not bridged on Fabric). */
+    public void registerGuiHandler(Object mod, IGuiHandler handler) {
+    }
 }

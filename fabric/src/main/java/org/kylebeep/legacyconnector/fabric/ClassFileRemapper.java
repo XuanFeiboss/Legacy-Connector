@@ -177,6 +177,25 @@ public final class ClassFileRemapper {
             OwnMethodRenamer ownMethods,
             HookRedirect hooks)
             throws IOException {
+        return remap(classBytes, classNameMapper, descriptorMapper, memberMapper, redirects, fieldGetters, ownMethods, hooks, null);
+    }
+
+    /**
+     * Full remap plus a {@code superclassRedirect}: returns a replacement internal name for this class's
+     * direct superclass (e.g. a legacy 1.12.2 constructor shape of a host class, answered by a shim that
+     * extends the host class), or null to keep the normal class mapping.
+     */
+    public static byte[] remap(
+            byte[] classBytes,
+            UnaryOperator<String> classNameMapper,
+            UnaryOperator<String> descriptorMapper,
+            MemberMapper memberMapper,
+            ConstructorRedirect redirects,
+            FieldGetterRedirect fieldGetters,
+            OwnMethodRenamer ownMethods,
+            HookRedirect hooks,
+            UnaryOperator<String> superclassRedirect)
+            throws IOException {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(classBytes));
         if (in.readInt() != 0xCAFEBABE) throw new IOException("not a class file");
         int minor = in.readUnsignedShort();
@@ -226,6 +245,26 @@ public final class ClassFileRemapper {
         // Entries appended to the pool after the original ones: a String is CONSTANT_Utf8, an int[]{nameIdx, descIdx} is CONSTANT_NameAndType.
         List<Object> appended = new ArrayList<>();
         boolean[] changed = {false};
+
+        // Superclass redirect: point this class's own super_class at a shim without touching the shared
+        // CONSTANT_Class entry of the host superclass (all other references keep the host name).
+        if (superclassRedirect != null) {
+            int superIdx = u2(tail, 4);
+            if (superIdx > 0 && superIdx < count && tags[superIdx] == 7) {
+                String superInternal = utf8[a[superIdx]];
+                if (superInternal != null && !superInternal.equals(ownName)) {
+                    String target = superclassRedirect.apply(superInternal);
+                    if (target != null && !target.equals(superInternal)) {
+                        int newClassIdx = appendClass(target, utf8Index, appended, count);
+                        byte[] header = tail.clone();
+                        header[4] = (byte) (newClassIdx >>> 8);
+                        header[5] = (byte) newClassIdx;
+                        tail = header;
+                        changed[0] = true;
+                    }
+                }
+            }
+        }
 
         // Pre-pass (before any mutation): the member name of each field/method reference, computed from the
         // original owner/name/descriptor, and the remapped descriptor of each NameAndType.
@@ -789,14 +828,32 @@ public final class ClassFileRemapper {
                     if (ref > 0 && ref < b.length && b[ref] > 0 && b[ref] < poolUtf8.length) {
                         int natName = a[b[ref]];
                         if (natName > 0 && natName < poolUtf8.length && "<init>".equals(poolUtf8[natName])) {
-                            bad = true; // a different constructor call inside the argument code
-                            break;
+                            // A constructor call of another class is a nested `new Y; ...; invokespecial Y.<init>`
+                            // inside the argument expression (e.g. `new ResourceLocation("a" + x)`). Nested
+                            // constructions of redirected classes are rejected at their `new`; other classes stay.
+                            work.push(ipc + len);
+                            continue;
                         }
                     }
                     work.push(ipc + len); // private/super method call: not a construction, keep scanning
                     continue;
                 }
-                if (op == OP_NEW || op == 0xbf || (op >= 0xac && op <= 0xb1) || op == 0xa9 || op == 0xa8 || op == 0xc9) {
+                if (op == OP_NEW) {
+                    int nestedClassIdx = u2(code, ipc + 1);
+                    if (nestedClassIdx <= 0 || nestedClassIdx >= tags.length || tags[nestedClassIdx] != 7) {
+                        bad = true;
+                        break;
+                    }
+                    int nestedUtf8 = a[nestedClassIdx];
+                    if (nestedUtf8 <= 0 || nestedUtf8 >= poolUtf8.length || poolUtf8[nestedUtf8] == null
+                            || owners.contains(poolUtf8[nestedUtf8])) {
+                        bad = true;
+                        break;
+                    }
+                    work.push(ipc + len);
+                    continue;
+                }
+                if (op == 0xbf || (op >= 0xac && op <= 0xb1) || op == 0xa9 || op == 0xa8 || op == 0xc9) {
                     bad = true;
                     break;
                 }

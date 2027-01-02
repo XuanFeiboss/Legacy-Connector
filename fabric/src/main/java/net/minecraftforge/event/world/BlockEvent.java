@@ -33,4 +33,11 @@ public class BlockEvent extends Event {
             super(world, pos);
         }
     }
+
+    @Cancelable
+    public static class PlaceEvent extends BlockEvent {
+        public PlaceEvent(class_1937 world, class_2338 pos) {
+            super(world, pos);
+        }
+    }
 }

@@ -20,4 +20,6 @@ public final class ForgeRegistries {
     public static final IForgeRegistry<Object> ENCHANTMENTS = GameRegistry.findRegistry(Object.class);
     public static final IForgeRegistry<Object> BIOMES = GameRegistry.findRegistry(Object.class);
     public static final IForgeRegistry<Object> RECIPE_TYPES = GameRegistry.findRegistry(Object.class);
+    public static final IForgeRegistry<Object> POTIONS = GameRegistry.findRegistry(Object.class);
+    public static final IForgeRegistry<Object> POTION_TYPES = GameRegistry.findRegistry(Object.class);
 }

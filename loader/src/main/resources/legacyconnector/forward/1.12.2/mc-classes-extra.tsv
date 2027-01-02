@@ -1,0 +1,3 @@
+# Extra 1.12.2 class aliases removed before the generated 1.12.2 -> 1.14.4 table (additive)
+net/minecraft/entity/ai/EntityAIWatchClosest2	net/minecraft/world/entity/ai/goal/LookAtPlayerGoal
+net/minecraft/item/ItemArmor$ArmorMaterial	net/minecraft/world/item/ArmorMaterial

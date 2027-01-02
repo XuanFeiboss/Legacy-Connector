@@ -11,6 +11,7 @@ import java.util.Random;
 import java.util.WeakHashMap;
 import net.minecraft.class_1291;
 import net.minecraft.class_1293;
+import net.minecraft.class_1294;
 import net.minecraft.class_1297;
 import net.minecraft.class_1303;
 import net.minecraft.class_1309;
@@ -18,6 +19,14 @@ import net.minecraft.class_1311;
 import net.minecraft.class_1320;
 import net.minecraft.class_1333;
 import net.minecraft.class_1799;
+import net.minecraft.class_1792;
+import net.minecraft.class_1761;
+import net.minecraft.class_2248;
+import net.minecraft.class_2940;
+import net.minecraft.class_2941;
+import net.minecraft.class_1741;
+import net.minecraft.class_1842;
+import net.minecraft.class_2356;
 import net.minecraft.class_1887;
 import net.minecraft.class_1937;
 import net.minecraft.class_1959;
@@ -201,6 +210,22 @@ public final class LegacyHooks {
         if (holder == null) return null;
         Object value = holder.comp_349(); // Holder.value()
         return value instanceof class_1320 attribute ? attribute : null;
+    }
+
+    // ---- MobEffects constants (host fields are Holder<MobEffect>) ----
+
+    private static class_1291 mobEffectFromHolder(class_6880 holder) {
+        if (holder == null) return null;
+        Object value = holder.comp_349();
+        return value instanceof class_1291 effect ? effect : null;
+    }
+
+    public static class_1291 mobEffectConfusion() {
+        return mobEffectFromHolder(class_1294.field_5916); // CONFUSION -> NAUSEA
+    }
+
+    public static class_1291 mobEffectLevitation() {
+        return mobEffectFromHolder(class_1294.field_5902);
     }
 
     // ---- Attribute.getName() -> host getDescriptionId() ----
@@ -469,8 +494,7 @@ public final class LegacyHooks {
         ALLOCATE_INSTANCE = allocate;
     }
 
-    private static final Map<String, class_1887> ENCHANTMENT_PROXIES = new HashMap<>();
-    private static final Map<Object, String> ENCHANTMENT_NAMES =
+    private static final Map<String, class_1887> ENCHANTMENT_PROXIES = new HashMap<>();    private static final Map<Object, String> ENCHANTMENT_NAMES =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
     public static class_1887 enchantmentByLocation(String location) {
@@ -545,8 +569,360 @@ public final class LegacyHooks {
 
     // ---- Biome.getSpawnableList(MobCategory) (host exposes MobSpawnSettings instead) ----
 
+    /** 1.12.2 Potion.setPotionName(String): host MobEffect has private name; accepted as no-op chain step. */
+    public static class_1291 mobEffectSetPotionName(class_1291 effect, String name) {
+        return effect;
+    }
+
+    /** 1.12.2 Potion.setBeneficial(): host MobEffect colour/category are constructor-set; no-op chain step. */
+    public static class_1291 mobEffectSetBeneficial(class_1291 effect, int color1, int color2) {
+        return effect;
+    }
+
+    // ---- Forge 1.12.2 PotionType registry-entry surface (host Potion class_1842 lacks it) ----
+
+    public static net.minecraftforge.registries.IForgeRegistryEntry potionTypeSetRegistryName(Object type, String name) {
+        return null;
+    }
+
+    public static net.minecraftforge.registries.IForgeRegistryEntry potionTypeSetRegistryNameId(Object type, class_2960 name) {
+        return null;
+    }
+
+    public static class_2960 potionTypeGetRegistryName(Object type) {
+        return null;
+    }
+
+    /** 1.12.2 PotionBrewing.addMix: the host brewing registry is data-driven; accept and ignore. */
+    public static void potionBrewingAddMix(Object input, Object ingredient, Object output) {
+    }
+
+    /** 1.12.2 Item.setCreativeTab: host tabs are data-driven; keep the legacy chain returning the item. */
+    public static class_1792 itemSetCreativeTab(class_1792 item, class_1761 tab) {
+        return item;
+    }
+
+    /** 1.12.2 Item.setTranslationKey: host Item has no mutable key here; keep legacy chain returning item. */
+    public static class_1792 itemSetTranslationKey(class_1792 item, String key) {
+        return item;
+    }
+
+    private static final java.util.Map<class_1792, Integer> ITEM_MAX_STACK = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    public static int itemGetMaxStackSize(class_1792 item) {
+        Integer n = ITEM_MAX_STACK.get(item);
+        return n == null ? 64 : n;
+    }
+
+    public static void itemSetMaxStackSize(class_1792 item, int value) {
+        ITEM_MAX_STACK.put(item, value);
+    }
+
+    public static class_1792 itemSetMaxStackSizeChain(class_1792 item, int value) {
+        ITEM_MAX_STACK.put(item, value);
+        return item;
+    }
+
+    private static final java.util.Map<Object, class_2960> REGISTRY_NAMES =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static net.minecraftforge.registries.IForgeRegistryEntry registryResult(Object entry) {
+        return entry instanceof net.minecraftforge.registries.IForgeRegistryEntry<?> re ? re : null;
+    }
+
+    public static Object registryEntrySetNameObj(Object entry, String name) {
+        int i = name.indexOf(':');
+        REGISTRY_NAMES.put(entry, i > 0 ? class_2960.method_60655(name.substring(0, i), name.substring(i + 1)) : class_2960.method_60655("minecraft", name));
+        return entry;
+    }
+
+    public static Object registryEntrySetName2Obj(Object entry, String modid, String path) {
+        REGISTRY_NAMES.put(entry, class_2960.method_60655(modid, path));
+        return entry;
+    }
+
+    public static Object registryEntrySetNameIdObj(Object entry, class_2960 name) {
+        REGISTRY_NAMES.put(entry, name);
+        return entry;
+    }
+
+    public static net.minecraftforge.registries.IForgeRegistryEntry registryEntrySetName2(Object entry, String modid, String path) {
+        REGISTRY_NAMES.put(entry, class_2960.method_60655(modid, path));
+        return registryResult(entry);
+    }
+
+    public static net.minecraftforge.registries.IForgeRegistryEntry registryEntrySetName(Object entry, String name) {
+        int i = name.indexOf(':');
+        REGISTRY_NAMES.put(entry, i > 0 ? class_2960.method_60655(name.substring(0, i), name.substring(i + 1)) : class_2960.method_60655("minecraft", name));
+        return registryResult(entry);
+    }
+
+    public static net.minecraftforge.registries.IForgeRegistryEntry registryEntrySetNameId(Object entry, class_2960 name) {
+        REGISTRY_NAMES.put(entry, name);
+        return registryResult(entry);
+    }
+
+    public static class_1792 itemSetRegistryName2(class_1792 item, String modid, String path) {
+        REGISTRY_NAMES.put(item, class_2960.method_60655(modid, path));
+        return item;
+    }
+
+    public static class_1792 itemSetRegistryName(class_1792 item, String name) {
+        int i = name.indexOf(':');
+        REGISTRY_NAMES.put(item, i > 0 ? class_2960.method_60655(name.substring(0, i), name.substring(i + 1)) : class_2960.method_60655("minecraft", name));
+        return item;
+    }
+
+    public static class_1792 itemSetRegistryNameId(class_1792 item, class_2960 name) {
+        REGISTRY_NAMES.put(item, name);
+        return item;
+    }
+
+    public static class_2960 itemGetRegistryName(class_1792 item) {
+        return REGISTRY_NAMES.get(item);
+    }
+
+    private static final java.util.Map<String, class_1741> ARMOR_MATERIALS = new java.util.HashMap<>();
+
+    private static class_1741 armorMaterial(String fieldName) {
+        synchronized (ARMOR_MATERIALS) {
+            return ARMOR_MATERIALS.computeIfAbsent(fieldName, n -> {
+                try {
+                    Class<?> materials = Class.forName("net.minecraft.class_1740");
+                    Object value = materials.getField(n).get(null);
+                    if (value instanceof class_1741 material) return material;
+                    if (value != null) {
+                        Object material = value.getClass().getMethod("comp_349").invoke(value);
+                        if (material instanceof class_1741 m) return m;
+                    }
+                } catch (Throwable ignored) {
+                }
+                return null;
+            });
+        }
+    }
+
+    public static class_1741 armorMaterialLeather() { return armorMaterial("field_7897"); }
+    public static class_1741 armorMaterialChain() { return armorMaterial("field_7887"); }
+    public static class_1741 armorMaterialIron() { return armorMaterial("field_7892"); }
+    public static class_1741 armorMaterialGold() { return armorMaterial("field_7895"); }
+    public static class_1741 armorMaterialDiamond() { return armorMaterial("field_7889"); }
+    public static class_1741 armorMaterialTurtle() { return armorMaterial("field_7890"); }
+
+    public static class_2941 entityDataAccessorGetSerializer(class_2940 accessor) {
+        return accessor.comp_2328();
+    }
+
+    public static class_2941 entityDataSerializerOptionalUuid() {
+        try {
+            Class<?> serializers = Class.forName("net.minecraft.class_2943");
+            for (String fieldName : new String[]{"field_13313", "field_13326"}) {
+                try {
+                    Object value = serializers.getField(fieldName).get(null);
+                    if (value instanceof class_2941<?> s) return s;
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    public static void itemAddPropertyOverride(class_1792 item, class_2960 id,
+            net.minecraft.world.item.ItemPropertyFunction function) {
+        // Host client item property overrides are registered through ItemProperties; accepted as no-op here.
+    }
+
+    public static class_1792 itemSetMaxDamageChain(class_1792 item, int value) {
+        ITEM_MAX_STACK.put(item, 1); // legacy durability items are non-stackable; keep the chain returning item
+        return item;
+    }
+
+    public static class_1792 itemSetMaxStackSizeChain2(class_1792 item, int value) {
+        ITEM_MAX_STACK.put(item, value);
+        return item;
+    }
+
+    public static Object registryNameOrShim(Object entry) {
+        if (entry instanceof net.minecraftforge.registries.IForgeRegistryEntry<?> re) return re.getRegistryName();
+        return REGISTRY_NAMES.get(entry);
+    }
+
+    public static class_2248 blockSetTranslationKey(class_2248 block, String key) {
+        return block;
+    }
+
     /** Legacy mods iterating biome spawn lists get an empty list instead of a missing-method error. */
     public static java.util.List<?> biomeGetMobs(class_1959 biome, class_1311 category) {
         return java.util.Collections.emptyList();
+    }
+
+    // ---- ResourceLocation constructor redirects (1.12.2 constructors -> sanitising factories) ----
+
+    private static String sanitizeIdPart(String s, boolean path) {
+        if (s == null) s = "";
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        StringBuilder sb = new StringBuilder(lower.length());
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+                    || (path && c == '/');
+            sb.append(ok ? c : '_');
+        }
+        return sb.toString();
+    }
+
+    /** 1.12.2 {@code new ResourceLocation(namespace, path)} -> sanitised host factory (invalid chars become '_'). */
+    public static class_2960 newResourceLocation(String namespace, String path) {
+        String ns = sanitizeIdPart(namespace, false);
+        String p = sanitizeIdPart(path, true);
+        if (ns.isEmpty()) ns = "minecraft";
+        if (p.isEmpty()) p = "_";
+        return class_2960.method_60655(ns, p);
+    }
+
+    /** 1.12.2 {@code new ResourceLocation("ns:path")} -> sanitised host factory. */
+    public static class_2960 parseResourceLocation(String id) {
+        if (id == null) return newResourceLocation("minecraft", "_");
+        int colon = id.indexOf(':');
+        if (colon < 0) return newResourceLocation("minecraft", id);
+        return newResourceLocation(id.substring(0, colon), id.substring(colon + 1));
+    }
+
+    // ---- Biomes.* static constants (host Biomes holds ResourceKey<Biome> instead of Biome instances) ----
+
+    private static class_1959 biomeDummy;
+
+    /** Stand-in Biome for 1.12.2 Biomes.* field reads (identity-stable, never used for world generation). */
+    public static class_1959 biomeDummy() {
+        if (biomeDummy == null) {
+            synchronized (LegacyHooks.class) {
+                if (biomeDummy == null) {
+                    try {
+                        biomeDummy = (class_1959) ALLOCATE_INSTANCE.invoke(UNSAFE, class_1959.class);
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return biomeDummy;
+    }
+
+    private static class_1842 potionDummy;
+
+    /** Stand-in PotionType for 1.12.2 PotionTypes.* field reads (identity-stable registry stand-in). */
+    public static class_1842 potionDummy() {
+        if (potionDummy == null) {
+            synchronized (LegacyHooks.class) {
+                if (potionDummy == null) {
+                    try {
+                        potionDummy = (class_1842) ALLOCATE_INSTANCE.invoke(UNSAFE, class_1842.class);
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return potionDummy;
+    }
+
+    private static class_2356 flowerBlockDummy;
+
+    /** Stand-in FlowerBlock for 1.12.2 Blocks.RED_FLOWER field reads (never used for world logic). */
+    public static class_2356 flowerBlockDummy() {
+        if (flowerBlockDummy == null) {
+            synchronized (LegacyHooks.class) {
+                if (flowerBlockDummy == null) {
+                    try {
+                        flowerBlockDummy = (class_2356) ALLOCATE_INSTANCE.invoke(UNSAFE, class_2356.class);
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return flowerBlockDummy;
+    }
+
+    private static class_1761 creativeTabDummy;
+
+    /** Stand-in CreativeModeTab for 1.12.2 CreativeTabs.* field reads (identity-stable placeholder). */
+    public static class_1761 creativeTabDummy() {
+        if (creativeTabDummy == null) {
+            synchronized (LegacyHooks.class) {
+                if (creativeTabDummy == null) {
+                    try {
+                        creativeTabDummy = (class_1761) ALLOCATE_INSTANCE.invoke(UNSAFE, class_1761.class);
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return creativeTabDummy;
+    }
+
+    private static final java.util.List<Object[]> OPENED_REGISTRIES = new java.util.ArrayList<>();
+
+    /**
+     * Opens the built-in host registries for intrusive-holder creation while legacy mods construct Items/
+     * Blocks in preInit. Vanilla/Fabric bootstrap has already frozen them by mod-init time, which makes the
+     * modern Item constructor throw; restoring the original frozen state afterwards keeps the host normal.
+     */
+    public static void openLegacyRegistries() {
+        try {
+            Class<?> builtins = Class.forName("net.minecraft.class_7923");
+            for (Field f : builtins.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                Object reg;
+                try {
+                    f.setAccessible(true);
+                    reg = f.get(null);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (reg == null) continue;
+                Field frozen = findField(reg.getClass(), "field_36463");
+                Field holders = findField(reg.getClass(), "field_40584");
+                if (frozen == null || holders == null) continue;
+                try {
+                    frozen.setAccessible(true);
+                    holders.setAccessible(true);
+                    boolean wasFrozen = frozen.getBoolean(reg);
+                    Object oldHolders = holders.get(reg);
+                    if (!wasFrozen && oldHolders != null) continue;
+                    frozen.setBoolean(reg, false);
+                    if (oldHolders == null) holders.set(reg, new java.util.IdentityHashMap<>());
+                    OPENED_REGISTRIES.add(new Object[]{reg, wasFrozen, oldHolders, frozen, holders});
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Field findField(Class<?> type, String name) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            try {
+                return c.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** Restores the frozen state/intrusive-holder maps saved by {@link #openLegacyRegistries()}. */
+    public static void restoreLegacyRegistries() {
+        for (Object[] row : OPENED_REGISTRIES) {
+            try {
+                Field frozen = (Field) row[3];
+                Field holders = (Field) row[4];
+                frozen.setBoolean(row[0], (Boolean) row[1]);
+                holders.set(row[0], row[2]);
+            } catch (Throwable ignored) {
+            }
+        }
+        OPENED_REGISTRIES.clear();
     }
 }

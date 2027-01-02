@@ -124,6 +124,15 @@ public final class ClassRuleSources {
                 }
             }
         }
+        // Additive corrections for legacy classes removed before the generated neighbour table could name them.
+        for (String[] cols : rows("forward/1.12.2/mc-classes-extra.tsv", '\t', sources)) {
+            if (cols.length < 2) continue;
+            if (cols[1].startsWith(LAYER_ROOT)) {
+                sources.redirects.put(SingleClassRule.key("1.12.2", cols[0]), cols[1]);
+            } else {
+                sources.renames.add(new Rename("1.12.2", cols[0], "1.14.4", cols[1]));
+            }
+        }
         return sources;
     }
 

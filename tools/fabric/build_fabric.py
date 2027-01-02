@@ -87,6 +87,7 @@ RULE_TABLES = [
     "forward/1.10.2/class-renames.tsv",
     "forward/1.11.2/class-renames.tsv",
     "forward/1.12.2/mc-classes.tsv",
+    "forward/1.12.2/mc-classes-extra.tsv",
     "forward/1.13.2/mc-classes.tsv",
     "forward/1.14.4/mc-classes.tsv",
     "forward/1.15.2/mc-classes.tsv",
@@ -103,10 +104,18 @@ MEMBER_TABLES = [
     "forward/1.12.2/srg-canonical-extra.tsv",
     "forward/1.12.2/field-getters.tsv",
     "fabric/host-supers.tsv",
+    "fabric/final-host-methods.txt",
 ]
 
 # Resources generated per host into generated-resources/legacyconnector/fabric/.
-HOST_RESOURCE_FILES = ["host-intermediary.tsv", "host-intermediary-members.tsv", "host.txt"]
+HOST_RESOURCE_FILES = ["host-intermediary.tsv", "host-intermediary-members.tsv", "host.txt", "client-only-intermediary.txt"]
+
+# Canonical host classes redirected to a shipped compatibility shim because the legacy 1.12.2 shape
+# (super constructors / static surface) cannot be answered by the host class.
+SHIM_CLASS_OVERRIDES = {
+    "net/minecraft/world/level/saveddata/SavedData": "org/kylebeep/legacyconnector/fabric/shims/WorldSavedDataShim",
+    "net/minecraft/world/level/levelgen/feature/Feature": "org/kylebeep/legacyconnector/fabric/shims/WorldGeneratorShim",
+}
 
 JAVA_HOME = os.environ.get("JAVA_HOME")
 
@@ -341,7 +350,8 @@ def write_host_resources(
             f"kept only while the intermediary class exists in Yarn {host_yarn}\n"
         )
         for mojang in sorted(classes):
-            f.write(f"{mojang}\t{classes[mojang]}\n")
+            target = SHIM_CLASS_OVERRIDES.get(mojang, classes[mojang])
+            f.write(f"{mojang}\t{target}\n")
     with open(fabric_dir / "host-intermediary-members.tsv", "w", encoding="utf-8", newline="\n") as f:
         f.write(
             f"# canonical {CANONICAL_MC} Mojang owner|name|descriptor\tFabric intermediary member name in the {host_mc} host"
@@ -352,6 +362,12 @@ def write_host_resources(
         for key in sorted(members):
             f.write(f"{key}\t{members[key]}\n")
     (fabric_dir / "host.txt").write_text(f"{host_mc}\n", encoding="utf-8")
+    # Intermediary names of client-only classes (absent on a dedicated server), used by
+    # FabricForgeLifecycle to recognise "this mod needs the client" linkage errors.
+    with open(fabric_dir / "client-only-intermediary.txt", "w", encoding="utf-8", newline="\n") as f:
+        for mojang in sorted(classes):
+            if mojang.startswith(("net/minecraft/client/", "com/mojang/blaze3d/", "com/mojang/realmsclient/")):
+                f.write(classes[mojang].replace("/", ".") + "\n")
 
 
 def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, str], str], build_demos: bool) -> Path:
@@ -442,7 +458,18 @@ def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, 
         # Compile-only stubs (net/minecraft/class_*) are supplied by the Fabric host. A small whitelist of
         # legacy-only shim classes (classes the host no longer has, created by the translation layer's
         # canonical fallback) is packaged from fabric/src/main/java instead.
-        shim_whitelist = ("net/minecraft/entity/EntityList", "net/minecraft/world/level/material/Material")
+        shim_whitelist = (
+            "net/minecraft/entity/EntityList",
+            "net/minecraft/world/level/material/Material",
+            "net/minecraft/command/ICommand",
+            "net/minecraft/command/ICommandSender",
+            "net/minecraft/command/CommandBase",
+            "net/minecraft/entity/IEntityMultiPart",
+            "net/minecraft/world/item/ItemPropertyFunction",
+            "net/minecraft/launchwrapper/Launch",
+            "net/minecraft/world/gen/IChunkGenerator",
+            "net/minecraft/world/InteractionResultHolder",
+        )
         for root in (classes_dir, res):
             for path in sorted(p for p in root.rglob("*") if p.is_file()):
                 rel = path.relative_to(root).as_posix()

@@ -28,4 +28,8 @@ public final class ForgeRegistries {
             net.minecraftforge.registries.ForgeRegistries.BIOMES;
     public static final net.minecraftforge.registries.IForgeRegistry<Object> RECIPE_TYPES =
             net.minecraftforge.registries.ForgeRegistries.RECIPE_TYPES;
+    public static final net.minecraftforge.registries.IForgeRegistry<Object> POTIONS =
+            net.minecraftforge.registries.ForgeRegistries.POTIONS;
+    public static final net.minecraftforge.registries.IForgeRegistry<Object> POTION_TYPES =
+            net.minecraftforge.registries.ForgeRegistries.POTION_TYPES;
 }

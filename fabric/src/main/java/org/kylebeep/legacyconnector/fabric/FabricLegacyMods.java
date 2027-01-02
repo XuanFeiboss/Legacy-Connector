@@ -18,6 +18,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.impl.launch.FabricLauncher;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import org.kylebeep.legacyconnector.loader.rule.RuleVersions;
@@ -142,14 +143,17 @@ public final class FabricLegacyMods {
             String mcversion;
             if (rawMc != null && !isPlaceholder(rawMc)) {
                 mcversion = normalizeMcVersion(rawMc);
+            } else if (rawMc != null) {
+                // Unresolved Gradle placeholder ("${mcversion}"): the jar manifest often carries the mod
+                // version ("1.1.0"), not a Minecraft version, so a placeholder mcmod.info means 1.12.2.
+                mcversion = MCMOD_INFO_ERA;
+                log("mcmod.info of " + jar.getFileName() + " has mcversion '" + rawMc + "'; using " + mcversion);
             } else {
-                // mcmod.info without mcversion (AttributeFix) or with an unresolved Gradle placeholder
-                // ("${mcversion}" in Jump Over Fences): Forge only read mcmod.info up to 1.12.2, so try the
+                // mcmod.info without mcversion (AttributeFix): Forge only read mcmod.info up to 1.12.2, so try the
                 // jar manifest ("Implementation-Version: 1.12.2-1.0.0") and pack.mcmeta before assuming 1.12.2.
                 String guess = guessMcVersion(manifestVersion, packText);
                 mcversion = guess != null ? guess : MCMOD_INFO_ERA;
-                log("mcmod.info of " + jar.getFileName() + " has mcversion " + (rawMc == null ? "(missing)" : "'" + rawMc + "'")
-                        + "; using " + mcversion);
+                log("mcmod.info of " + jar.getFileName() + " has mcversion (missing); using " + mcversion);
             }
             String version = group(VERSION, text);
             if (version == null || isPlaceholder(version)) version = manifestVersion != null ? manifestVersion.trim() : "?";
@@ -207,14 +211,30 @@ public final class FabricLegacyMods {
         Files.createDirectories(outJar.getParent());
         int classes = 0;
         int changed = 0;
-        java.util.function.UnaryOperator<String> classMapper = name -> layer.translate(mod.sourceVersion(), name);
+        java.util.function.UnaryOperator<String> rawClassMapper = name -> layer.translate(mod.sourceVersion(), name);
+        java.util.function.UnaryOperator<String> classMapper = name -> {
+            String mapped = rawClassMapper.apply(name);
+            // 1.21.11 removed DirectionProperty (folded into EnumProperty<Direction>); 1.21.1 still has class_2753.
+            if ("net/minecraft/world/level/block/state/properties/DirectionProperty".equals(mapped)) {
+                String enumProperty = rawClassMapper.apply("net/minecraft/world/level/block/state/properties/EnumProperty");
+                if (enumProperty != null && enumProperty.startsWith("net/minecraft/class_")) return enumProperty;
+            }
+            return mapped;
+        };
         // 1.12.2 Forge classes extend IForgeRegistryEntry.Impl; host Minecraft classes do not, so a mod helper
         // method taking an Impl parameter (e.g. EnchantmentDescriptions' TooltipHandler.getModName) fails
         // verification when a host Enchantment is passed. Descriptor occurrences are erased to Object while
         // raw class references (extends/shim calls) still map to the IForgeRegistryEntry.Impl shim.
         java.util.function.UnaryOperator<String> descriptorMapper = name -> {
             String mapped = classMapper.apply(name);
-            return "net/minecraftforge/registries/IForgeRegistryEntry$Impl".equals(mapped) ? "java/lang/Object" : mapped;
+            // Host Minecraft classes never implement the Forge registry-entry interface. Wildcard signatures
+            // in legacy bytecode (`IForgeRegistry.register(IForgeRegistryEntry)`, `setRegistryName ->
+            // IForgeRegistryEntry`) are erased to Object so host-typed arguments verify against the shim.
+            if ("net/minecraftforge/registries/IForgeRegistryEntry$Impl".equals(mapped)
+                    || "net/minecraftforge/registries/IForgeRegistryEntry".equals(mapped)) {
+                return "java/lang/Object";
+            }
+            return mapped;
         };
         ClassFileRemapper.ConstructorRedirect redirects = constructorRedirects(classMapper);
         try (ZipFile in = new ZipFile(mod.jar().toFile()); ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(outJar))) {
@@ -251,8 +271,26 @@ public final class FabricLegacyMods {
                         }
                         return h;
                     };
+                    // A legacy subclass whose direct superclass is MobEffect (1.12.2 `super(boolean, int)`)
+                    // extends the shim instead, which offers that constructor while extending the host class.
+                    java.util.function.UnaryOperator<String> superclassRedirect = name -> {
+                        String mapped = classMapper.apply(name);
+                        if ("net/minecraft/class_1291".equals(mapped)) {
+                            return "org/kylebeep/legacyconnector/fabric/shims/MobEffectLegacyCtorShim";
+                        }
+                        if ("net/minecraft/class_1792".equals(mapped)) {
+                            return "org/kylebeep/legacyconnector/fabric/shims/ItemLegacyCtorShim";
+                        }
+                        if ("net/minecraft/class_2358".equals(mapped)) {
+                            return "org/kylebeep/legacyconnector/fabric/shims/FireBlockLegacyCtorShim";
+                        }
+                        if ("net/minecraft/class_1787".equals(mapped)) {
+                            return "org/kylebeep/legacyconnector/fabric/shims/FishingRodItemLegacyCtorShim";
+                        }
+                        return null;
+                    };
                     byte[] remapped = ClassFileRemapper.remap(data, classMapper, descriptorMapper, memberMapperFor(mod, members, ownName, data), redirects,
-                            fieldGetters, overrideRenamer(mod, members, data), hooks);
+                            fieldGetters, overrideRenamer(mod, members, data), hooks, superclassRedirect);
                     if (remapped != data) {
                         changed++;
                         data = remapped;
@@ -262,8 +300,147 @@ public final class FabricLegacyMods {
                 out.write(data);
                 out.closeEntry();
             }
+            // Dedicated server hosts do not ship the client classes a legacy mod's client-only handlers/types
+            // mention. Empty placeholder classes let those mod classes load and verify; the client paths are
+            // never entered on a server. On a real client the host jar already provides them, so no stubs.
+            if (FabricLoader.getInstance().getEnvironmentType() == net.fabricmc.api.EnvType.SERVER) {
+                java.util.Set<String> clientStubs = clientOnlyHostStubs();
+                java.util.Map<String, java.util.List<String>> stubSupertypes = members.clientStubSupertypes(clientStubs);
+                for (String internal : clientStubs) {
+                    java.util.List<String> supertypes = stubSupertypes.getOrDefault(internal, java.util.List.of());
+                    String superClass = null;
+                    java.util.List<String> interfaces = new java.util.ArrayList<>();
+                    for (String candidate : supertypes) {
+                        if (clientStubs.contains(candidate)) {
+                            if (superClass == null) superClass = candidate;
+                            continue;
+                        }
+                        Boolean iface = hostIsInterface(candidate);
+                        if (Boolean.TRUE.equals(iface)) interfaces.add(candidate);
+                        else if (Boolean.FALSE.equals(iface) && superClass == null) superClass = candidate;
+                    }
+                    if (superClass == null) superClass = "java/lang/Object";
+                    out.putNextEntry(new ZipEntry(internal + ".class"));
+                    out.write(emptyClassStub(internal, superClass, interfaces));
+                    out.closeEntry();
+                }
+            }
         }
         return new Served(mod, outJar, classes, changed);
+    }
+
+    private static java.util.Set<String> clientOnlyHostStubs() {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        try (InputStream in = FabricLegacyMods.class.getResourceAsStream("/legacyconnector/fabric/client-only-intermediary.txt")) {
+            if (in != null) {
+                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {
+                    String trimmed = line.trim();
+                    if (!trimmed.isEmpty()) {
+                        names.add(trimmed.replace('.', '/'));
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        try (InputStream in = FabricLegacyMods.class.getResourceAsStream("/legacyconnector/fabric/host-supers.tsv")) {
+            if (in != null) {
+                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {
+                    int tab = line.indexOf('\t');
+                    String canonical = tab >= 0 ? line.substring(0, tab) : line;
+                    if (canonical.startsWith("net/minecraft/client/") || canonical.startsWith("com/mojang/blaze3d/")
+                            || canonical.startsWith("com/mojang/realmsclient/")) {
+                        names.add(canonical);
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return names;
+    }
+
+    /**
+     * Minimal class file: public class {@code internal} extends {@code superInternal} implementing
+     * {@code interfaces}, with a no-arg constructor.
+     */
+    private static byte[] emptyClassStub(String internal, String superInternal, List<String> interfaces) throws IOException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.io.DataOutputStream out = new java.io.DataOutputStream(bytes)) {
+            out.writeInt(0xCAFEBABE);
+            out.writeShort(0);
+            out.writeShort(52);
+            out.writeShort(10 + 2 * interfaces.size()); // constant_pool_count = 1 + entries
+            // 1: Utf8 internal, 2: Class #1, 3: Utf8 super, 4: Class #3,
+            // 5: Utf8 <init>, 6: Utf8 ()V, 7: NameAndType #5 #6, 8: Methodref #4 #7,
+            // 9: Utf8 Code, then Utf8/Class pairs for each implemented interface.
+            writeUtf8(out, 1, internal);
+            out.writeByte(7); out.writeShort(1);
+            writeUtf8(out, 3, superInternal);
+            out.writeByte(7); out.writeShort(3);
+            writeUtf8(out, 5, "<init>");
+            writeUtf8(out, 6, "()V");
+            out.writeByte(12); out.writeShort(5); out.writeShort(6);
+            out.writeByte(10); out.writeShort(4); out.writeShort(7);
+            writeUtf8(out, 9, "Code");
+            for (int i = 0; i < interfaces.size(); i++) {
+                writeUtf8(out, 10 + 2 * i, interfaces.get(i));
+                out.writeByte(7); out.writeShort(10 + 2 * i);
+            }
+            out.writeShort(0x0021); // ACC_PUBLIC | ACC_SUPER
+            out.writeShort(2);
+            out.writeShort(4);
+            out.writeShort(interfaces.size());
+            for (int i = 0; i < interfaces.size(); i++) out.writeShort(11 + 2 * i);
+            out.writeShort(0); // fields
+            out.writeShort(1); // methods
+            out.writeShort(0x0001); // public
+            out.writeShort(5); // <init>
+            out.writeShort(6); // ()V
+            out.writeShort(1); // attributes
+            out.writeShort(9); // Code
+            out.writeInt(17);
+            out.writeShort(1); // max_stack
+            out.writeShort(1); // max_locals
+            out.writeInt(5);
+            out.writeByte(0x2a); // aload_0
+            out.writeByte(0xb7); out.writeShort(8); // invokespecial #8 (Object.<init>)
+            out.writeByte(0xb1); // return
+            out.writeShort(0); // exception table
+            out.writeShort(0); // code attributes
+            out.writeShort(0); // class attributes
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void writeUtf8(java.io.DataOutputStream out, int index, String value) throws IOException {
+        out.writeByte(1);
+        out.writeUTF(value);
+    }
+
+    /** Reads a host class's access flags from the launcher classpath; null when the class is not present. */
+    private static Boolean hostIsInterface(String internal) {
+        try (InputStream stream = FabricLauncherBase.getLauncher().getTargetClassLoader()
+                .getResourceAsStream(internal + ".class")) {
+            if (stream == null) return null;
+            java.io.DataInputStream in = new java.io.DataInputStream(stream);
+            in.readInt(); // magic
+            in.readUnsignedShort(); // minor
+            in.readUnsignedShort(); // major
+            int cpCount = in.readUnsignedShort();
+            for (int i = 1; i < cpCount; i++) {
+                int tag = in.readUnsignedByte();
+                switch (tag) {
+                    case 1 -> in.skipBytes(in.readUnsignedShort());
+                    case 3, 4, 9, 10, 11, 12, 17, 18 -> in.skipBytes(4);
+                    case 5, 6 -> { in.skipBytes(8); i++; }
+                    case 7, 8, 16, 19, 20 -> in.skipBytes(2);
+                    case 15 -> in.skipBytes(3);
+                    default -> { return null; }
+                }
+            }
+            return (in.readUnsignedShort() & 0x0200) != 0;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private static boolean isSignatureEntry(String name) {
@@ -313,7 +490,12 @@ public final class FabricLegacyMods {
         if (superName == null) return null;
         return (name, desc, access) -> {
             if (!name.startsWith("func_") || (access & 0x000a) != 0) return null; // static (0x8) / private (0x2)
-            return members.remapInheritedMember(mod.sourceVersion(), superName, name, desc);
+            String mapped = members.remapInheritedMember(mod.sourceVersion(), superName, name, desc);
+            // A host method declared final (Entity.discard method_31472, getEyeHeight method_5751, ...) cannot
+            // be overridden: taking its name throws IncompatibleClassChangeError at class definition, so keep
+            // the 1.12.2 override under its legacy declaration name.
+            if (members.isFinalHostMethod(mapped)) return null;
+            return mapped;
         };
     }
 
@@ -337,11 +519,12 @@ public final class FabricLegacyMods {
         return (owner, desc) -> {
             if (owner.equals("net/minecraft/util/ResourceLocation")) {
                 if (id == null || !id.startsWith("net/minecraft/class_")) return null;
+                String hooks = FabricHostMembers.HOOK_CLASS;
                 if (desc.equals("(Ljava/lang/String;Ljava/lang/String;)V")) {
-                    return new String[]{"method_60655", "(Ljava/lang/String;Ljava/lang/String;)L" + id + ";"};
+                    return new String[]{"newResourceLocation", "(Ljava/lang/String;Ljava/lang/String;)L" + id + ";", hooks};
                 }
                 if (desc.equals("(Ljava/lang/String;)V")) {
-                    return new String[]{"method_60654", "(Ljava/lang/String;)L" + id + ";"};
+                    return new String[]{"parseResourceLocation", "(Ljava/lang/String;)L" + id + ";", hooks};
                 }
                 return null;
             }
@@ -349,18 +532,43 @@ public final class FabricLegacyMods {
                 String p = "L" + potion + ";";
                 String e = "L" + potionEffect + ";";
                 String hooks = FabricHostMembers.HOOK_CLASS;
-                if (desc.equals("(" + p + "I)V")) {
+                // The legacy source descriptor names the 1.12.2 canonical Potion; the hook descriptor uses host names.
+                String lp = "Lnet/minecraft/potion/Potion;";
+                if (desc.equals("(" + lp + "I)V")) {
                     return new String[]{"newPotionEffect", "(" + p + "I)" + e, hooks};
                 }
-                if (desc.equals("(" + p + "II)V")) {
+                if (desc.equals("(" + lp + "II)V")) {
                     return new String[]{"newPotionEffect", "(" + p + "II)" + e, hooks};
                 }
-                if (desc.equals("(" + p + "IIZ)V")) {
+                if (desc.equals("(" + lp + "IIZ)V")) {
                     return new String[]{"newPotionEffect", "(" + p + "IIZ)" + e, hooks};
                 }
-                if (desc.equals("(" + p + "IIZZ)V")) {
+                if (desc.equals("(" + lp + "IIZZ)V")) {
                     return new String[]{"newPotionEffect", "(" + p + "IIZZ)" + e, hooks};
                 }
+            }
+            if (owner.equals("net/minecraft/potion/Potion") && desc.equals("(ZI)V")) {
+                // 1.12.2 Potion subclasses call super(boolean isBad, int color); point the super call at the
+                // superclass shim (the subclass's extends is redirected to the same shim).
+                return new String[]{"<init>", "(ZI)V", "org/kylebeep/legacyconnector/fabric/shims/MobEffectLegacyCtorShim"};
+            }
+            if (owner.equals("net/minecraft/util/SoundEvent") && desc.equals("(Lnet/minecraft/util/ResourceLocation;)V")) {
+                String soundEvent = classMapper.apply("net/minecraft/util/SoundEvent");
+                String soundId = classMapper.apply("net/minecraft/util/ResourceLocation");
+                if (soundEvent != null && soundId != null) {
+                    return new String[]{"method_47908", "(L" + soundId + ";)L" + soundEvent + ";", soundEvent};
+                }
+            }
+            if (owner.equals("net/minecraft/block/BlockFire") && desc.equals("()V")) {
+                return new String[]{"<init>", "()V", "org/kylebeep/legacyconnector/fabric/shims/FireBlockLegacyCtorShim"};
+            }
+            if (owner.equals("net/minecraft/item/ItemFishingRod") && desc.equals("()V")) {
+                return new String[]{"<init>", "()V", "org/kylebeep/legacyconnector/fabric/shims/FishingRodItemLegacyCtorShim"};
+            }
+            if (owner.equals("net/minecraft/item/Item") && desc.equals("()V")) {
+                // 1.12.2 Item subclasses call the implicit no-arg super constructor; the host Item needs
+                // Item.Properties. Point the call at ItemLegacyCtorShim (the subclass extends it too).
+                return new String[]{"<init>", "()V", "org/kylebeep/legacyconnector/fabric/shims/ItemLegacyCtorShim"};
             }
             return null;
         };

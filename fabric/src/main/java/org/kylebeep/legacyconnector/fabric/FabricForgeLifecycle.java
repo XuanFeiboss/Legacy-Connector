@@ -23,8 +23,10 @@ import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLServerAboutToStartEvent;
 import net.minecraftforge.fml.common.event.FMLServerStartedEvent;
 import net.minecraftforge.fml.common.event.FMLServerStartingEvent;
+import net.minecraftforge.fml.common.event.FMLServerStoppedEvent;
 import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import net.minecraftforge.fml.relauncher.Side;
+import org.kylebeep.legacyconnector.fabric.hooks.LegacyHooks;
 
 /**
  * Minimal Forge 1.12.2 lifecycle on the Fabric host: after the legacy jars were remapped and put on the
@@ -50,6 +52,8 @@ public final class FabricForgeLifecycle {
     private static final List<String> STARTED = new ArrayList<>();
     private static final List<Method> STOPPING_HANDLERS = new ArrayList<>();
     private static final List<Object> STOPPING_INSTANCES = new ArrayList<>();
+    private static final List<Method> STOPPED_HANDLERS = new ArrayList<>();
+    private static final List<Object> STOPPED_INSTANCES = new ArrayList<>();
 
     private FabricForgeLifecycle() {}
 
@@ -63,6 +67,8 @@ public final class FabricForgeLifecycle {
         STARTED.clear();
         STOPPING_HANDLERS.clear();
         STOPPING_INSTANCES.clear();
+        STOPPED_HANDLERS.clear();
+        STOPPED_INSTANCES.clear();
         ClassLoader loader = FabricForgeLifecycle.class.getClassLoader();
         List<Class<?>> types = new ArrayList<>();
         java.util.Map<Class<?>, File> sourceJars = new java.util.IdentityHashMap<>();
@@ -99,10 +105,15 @@ public final class FabricForgeLifecycle {
         }
 
         int started = 0;
-        for (Class<?> type : types) {
-            Mod mod = type.getAnnotation(Mod.class);
-            if (mod == null) continue;
-            if (start(gameDir, type, mod, sourceJars.get(type))) started++;
+        LegacyHooks.openLegacyRegistries();
+        try {
+            for (Class<?> type : types) {
+                Mod mod = type.getAnnotation(Mod.class);
+                if (mod == null) continue;
+                if (start(gameDir, type, mod, sourceJars.get(type))) started++;
+            }
+        } finally {
+            LegacyHooks.restoreLegacyRegistries();
         }
         return started;
     }
@@ -161,6 +172,10 @@ public final class FabricForgeLifecycle {
                     FabricLegacyMods.log("forge lifecycle: " + modId + " (" + type.getName() + ", version " + mod.version()
                             + ", mcversion " + mod.mcversion() + "): client-only on dedicated server, skipped at "
                             + phase + " (missing " + missing + "; ran " + String.join(">", stages) + ")");
+                    StringBuilder frames = new StringBuilder("client-only trace ");
+                    StackTraceElement[] st = cause.getStackTrace();
+                    for (int i = 0; i < Math.min(6, st.length); i++) frames.append(i == 0 ? "" : " <- ").append(st[i]);
+                    FabricLegacyMods.log(frames.toString());
                     return true;
                 }
                 throw t;
@@ -170,6 +185,10 @@ public final class FabricForgeLifecycle {
                 if (parameters.length == 1 && parameters[0].isAssignableFrom(FMLServerStoppingEvent.class)) {
                     STOPPING_HANDLERS.add(method);
                     STOPPING_INSTANCES.add(instance);
+                }
+                if (parameters.length == 1 && parameters[0].isAssignableFrom(FMLServerStoppedEvent.class)) {
+                    STOPPED_HANDLERS.add(method);
+                    STOPPED_INSTANCES.add(instance);
                 }
             }
 
@@ -181,6 +200,13 @@ public final class FabricForgeLifecycle {
             return true;
         } catch (Throwable t) {
             Throwable cause = unwrap(t);
+            String missing = clientOnlyMissing(cause);
+            if (missing != null) {
+                FabricLegacyMods.log("forge lifecycle: " + modId + " (" + type.getName() + ", version " + mod.version()
+                        + ", mcversion " + mod.mcversion() + "): client-only on dedicated server, skipped at start "
+                        + "(missing " + missing + ")");
+                return true;
+            }
             FabricLegacyMods.log("forge lifecycle FAILED for " + modId + ": " + cause);
             StackTraceElement[] trace = cause.getStackTrace();
             for (int i = 0; i < Math.min(4, trace.length); i++) {
@@ -221,7 +247,7 @@ public final class FabricForgeLifecycle {
                 try {
                     proxyType = Class.forName(name, true, type.getClassLoader());
                 } catch (ClassNotFoundException | NoClassDefFoundError e) {
-                    FabricLegacyMods.log("sided proxy class missing for " + current.getName() + "." + field.getName() + ": " + name);
+                    FabricLegacyMods.log("sided proxy class missing for " + current.getName() + "." + field.getName() + ": " + name + " (" + e + ")");
                     continue;
                 }
                 Constructor<?> constructor = proxyType.getDeclaredConstructor();
@@ -291,7 +317,20 @@ public final class FabricForgeLifecycle {
             }
         }
         if (called > 0) FabricLegacyMods.log("forge lifecycle: serverStopping (" + called + " handlers)");
-        return called;
+        FMLServerStoppedEvent stopped = new FMLServerStoppedEvent(new ModMetadata());
+        int stoppedCalled = 0;
+        for (int i = 0; i < STOPPED_HANDLERS.size(); i++) {
+            try {
+                Method method = STOPPED_HANDLERS.get(i);
+                method.setAccessible(true);
+                method.invoke(STOPPED_INSTANCES.get(i), stopped);
+                stoppedCalled++;
+            } catch (Throwable t) {
+                FabricLegacyMods.log("forge serverStopped handler failed: " + t);
+            }
+        }
+        if (stoppedCalled > 0) FabricLegacyMods.log("forge lifecycle: serverStopped (" + stoppedCalled + " handlers)");
+        return called + stoppedCalled;
     }
 
     private static List<String> classNames(Path jar) {
@@ -325,6 +364,26 @@ public final class FabricForgeLifecycle {
     private static final java.util.Set<String> CLIENT_ONLY_HOST = java.util.Set.of(
             "net.minecraft.class_310", "net.minecraft.class_437", "net.minecraft.class_638", "net.minecraft.class_3042");
 
+    /** Client-only host intermediary names (generated resource: net/minecraft/client/* etc.). */
+    private static java.util.Set<String> clientOnlyIntermediary;
+
+    private static boolean isClientOnlyHost(String dotted) {
+        if (CLIENT_ONLY_HOST.contains(dotted)) return true;
+        if (clientOnlyIntermediary == null) {
+            java.util.Set<String> names = new java.util.HashSet<>(CLIENT_ONLY_HOST);
+            try (java.io.InputStream in = FabricForgeLifecycle.class.getResourceAsStream("/legacyconnector/fabric/client-only-intermediary.txt")) {
+                if (in != null) {
+                    for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\\R")) {
+                        if (!line.isBlank()) names.add(line.trim());
+                    }
+                }
+            } catch (java.io.IOException ignored) {
+            }
+            clientOnlyIntermediary = names;
+        }
+        return clientOnlyIntermediary.contains(dotted);
+    }
+
     /** The missing client-only class name when {@code t} is a client-class linkage error, else null. */
     private static String clientOnlyMissing(Throwable t) {
         for (Throwable cause = t; cause != null; cause = cause.getCause()) {
@@ -334,7 +393,7 @@ public final class FabricForgeLifecycle {
             }
             if (name == null) continue;
             String dotted = name.replace('/', '.');
-            if (dotted.startsWith("net.minecraft.client.") || CLIENT_ONLY_HOST.contains(dotted)) return dotted;
+            if (dotted.startsWith("net.minecraft.client.") || isClientOnlyHost(dotted)) return dotted;
         }
         return null;
     }

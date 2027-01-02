@@ -38,3 +38,17 @@ func_180305_b	getEnchantmentByLocation
 func_184589_d	removeEffect
 # BlockState.getMaterial() -> Material shim (hook LegacyHooks.blockStateMaterial; Material removed after 1.19.3)
 func_185904_a	getMaterial
+# 1.12.2 Potion setters (host MobEffect is immutable builder-style; hooks return the receiver)
+func_76390_b	setPotionName
+func_76399_b	setBeneficial
+# Blocks.RED_FLOWER (single flower block before the flattening; host has per-flower FlowerBlock fields)
+field_150328_O	RED_FLOWER
+# Removed 1.12.2 Item APIs (hooks/no-ops in LegacyHooks or kept as ordinary methods)
+func_77637_a	setCreativeTab
+func_77655_b	setTranslationKey
+func_77624_a	addInformation
+func_77625_d	setMaxStackSize
+func_149663_c	setTranslationKey
+func_77656_e	setMaxDamage
+func_185043_a	addPropertyOverride
+func_187156_b	getSerializer

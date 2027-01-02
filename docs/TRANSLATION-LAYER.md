@@ -519,3 +519,18 @@ Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6
 4. **附魔（数据驱动注册表，无静态入口）**：`EnchantmentHelper.getEnchantmentByLocation(String)` 用 `Unsafe.allocateInstance(class_1887)` 造代用对象并记请求名；`ItemEnchantmentLevel` 从 `ItemStack.getEnchantments()` 的 `ItemEnchantments` 键集按 `Holder.unwrapKey().location()` 匹配等级。
 5. **其他改形成员**：`LookControl.hasWanted` 用 `WeakHashMap` 按实例保存布尔（AI Improvements）；`BlockState.getMaterial` 读 `getFluidState()` 映射到 `Material` shim 单例；`Biome.getMobs` 返回空表（Bad Mobs postInit）；`srg-canonical-extra.tsv` 增 `func_180305_b=getEnchantmentByLocation`、`func_184589_d=removeEffect`、`func_185904_a=getMaterial`。
 6. **验收**：双宿主 `build_fabric.py` 自检通过（45 hook rules / 27 hook assertions；1.21.1 3 个 field getters，1.21.11 2 个），14 个真实 1.12.2 模组全量同挂 1.21.1 与 1.21.11 均 `smoke test: ok`（生命周期分布与第七轮一致）。
+
+## 1.12.2 修补（第九轮）：Fapcraft 1.12.2 适配（真实 1.12.2 Forge 模组）
+
+真实模组 `Fapcraft 1.12.2 v1.1.jar`（45 MB、1843 class、主类 `com.trolmastercard.sexmod.Main`、内置第二个 `@Mod` `geckolib3`）在 Fabric 1.21.1 与 1.21.11 专用服务端均完成注册与 Forge 生命周期：
+
+1. **模组识别**：`mcmod.info` 的 `${mcversion}` 视为占位符，按 `MCMOD_INFO_ERA`=1.12.2 处理；日志 `served sexmod (fapcraft.jar, mcversion 1.12.2): 364/1843 classes remapped`。dedicated server 向 remapped jar 追加客户端占位桩，按 `host-surers`/`client-only-intermediary.txt` 生成正确继承链的最小 class。
+2. **注册 / 构造链**：`ItemLegacyCtorShim` / `FireBlockLegacyCtorShim` / `FishingRodItemLegacyCtorShim` 解决 `Item id not set` / `Block id not set`；`Item.setCreativeTab/setTranslationKey/setMaxStackSize/setMaxDamage/addPropertyOverride`、`Block.setTranslationKey`、`setRegistryName/getRegistryName` 全部走 `LegacyHooks`。
+3. **1.21.11 被删类折叠**：1.21.11 移除 `DirectionProperty`，类映射回退到 `EnumProperty`（`class_2754`，1.21.1 仍用 `class_2753`）；移除 `InteractionResultHolder`，提供同名 shim（构造器 `(class_1269,Object)` + `getResult/getObject` + `success/consume/pass/fail`）。
+4. **Forge 1.12.2 生命周期 / 启动探测**：新增 `net/minecraft/launchwrapper/Launch` shim（`blackboard` 含 FML 环境开关）；`FMLCommonHandler.getMinecraftServerInstance()` 返回 Unsafe 分配的 `DedicatedServer`（`class_3176`，`isDedicatedServer()` 恒真），让 1.12.2 模组在 preInit/init/postInit 的 dedicated 探测不再 NPE。
+5. **实体 / 音效 / 护甲**：新增 `mc-classes-extra.tsv` 两条覆盖（`EntityAIWatchClosest2→LookAtPlayerGoal`、`ItemArmor$ArmorMaterial→ArmorMaterial`）；`EntityDataAccessor.getSerializer`、`EntityDataSerializers.OPTIONAL_UUID`、`SoundEvent(ResourceLocation)` 工厂重定向、`SoundEvent.setRegistryName/getRegistryName`、`ArmorMaterials` 常量字段读取（兼容 1.21.1 Holder / 1.21.11 直值）全部接通。
+6. **事件类型 shim 全量补齐**：新增 Forge 1.12.2 事件类 30 余个（`LivingAttack/Death/Hurt/Damage/Heal/SpawnEvent.CheckSpawn`、`PlayerInteractEvent` 各子类、`AttackEntityEvent`、`PlayerSleepInBedEvent`、`PlayerWakeUpEvent`、`WorldEvent.Load/Save/Unload`、`BlockEvent.PlaceEvent`、`EntityMountEvent`、`ProjectileImpactEvent.Arrow`、`LootTableLoadEvent`、`GetCollisionBoxesEvent`、`PlayerEvent.PlayerLoggedIn/Out/Respawn/ChangedDimensionEvent`、`InputEvent.KeyInputEvent`、客户端事件 `ModelRegistryEvent`、`RenderWorldLastEvent`、`ClientChatEvent`、`RenderPlayerEvent.Pre`、`RenderGameOverlayEvent.Pre`、`RenderHandEvent`、`GuiScreenEvent.InitGuiEvent/ActionPerformedEvent`、`PlayerSPPushOutOfBlocksEvent` 等），并新增 `IChunkGenerator` shim。`sexmod` 的事件监听器不再出现 `listener skipped`。
+7. **验收**：
+   - 双宿主构建自检通过：`81 hook rules / 27 hook assertions`（1.21.1 field getters 3、1.21.11 field getters 2）。
+   - 双宿主冒烟：`java -jar` Fabric 1.21.1 / 1.21.11 专用服务端 + `fapcraft.jar` 均 `smoke test: ok`；`forge lifecycle: sexmod ... preInit>init>postInit>serverStarting (6 handlers, 1 proxy fields, 1 instance fields on SERVER)`、`geckolib3 ... preInit>init`，服务端正常完成世界加载并监听端口。
+   - 未解决边界：Fapcraft 的纯客户端类（`GuiComponent`、`GeoLayerRenderer`/`GeoArmorItem` 等客户端渲染/ArmorItem 改版）在专用服务端不做加载；真实游戏内交互/事件派发（当前事件类型只保证注册，未桥接 Fabric 事件到 Forge 事件）未验证。
