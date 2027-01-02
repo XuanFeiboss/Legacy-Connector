@@ -51,7 +51,9 @@ public final class ClassFileRemapper {
         /**
          * @param owner source owner internal name (as written in the legacy class)
          * @param desc  source constructor descriptor
-         * @return {@code {factoryName, factoryDescriptor}} already in the mapped (host) name space, or null
+         * @return {@code {factoryName, factoryDescriptor}} already in the mapped (host) name space, or
+         *         {@code {factoryName, factoryDescriptor, hostOwner}} to call a static factory on another
+         *         host class (e.g. a LegacyHooks bridge); null to leave the construction as written
          */
         String[] map(String owner, String desc);
     }
@@ -309,6 +311,7 @@ public final class ClassFileRemapper {
         String[] redirectName = new String[count];
         String[] redirectDesc = new String[count];
         String[] redirectOwner = new String[count];
+        String[] redirectClass = new String[count];
         boolean[] redirected = new boolean[count];
         if (redirects != null) {
             for (int i = 1; i < count; i++) {
@@ -321,6 +324,7 @@ public final class ClassFileRemapper {
                 if (r == null) continue;
                 redirectName[i] = r[0];
                 redirectDesc[i] = r[1];
+                if (r.length > 2 && r[2] != null) redirectClass[i] = r[2];
                 redirectOwner[i] = safe.apply(owner);
             }
         }
@@ -360,6 +364,7 @@ public final class ClassFileRemapper {
                         int nameIdx = intern(redirectName[i], utf8Index, appended, count);
                         int descIdx = intern(redirectDesc[i], utf8Index, appended, count);
                         b[i] = appendNameAndType(nameIdx, descIdx, appended, count);
+                        if (redirectClass[i] != null) a[i] = appendClass(redirectClass[i], utf8Index, appended, count);
                         redirected[i] = true;
                         changed[0] = true;
                         break;

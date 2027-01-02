@@ -105,7 +105,27 @@ public final class FabricHostMembers {
             // IForgeRegistryEntry.Impl.getRegistryName() calls on parameters whose descriptor was erased to
             // Object (see FabricLegacyMods descriptorMapper): read through the shim interface instead.
             "net/minecraftforge/registries/IForgeRegistryEntry$Impl|getRegistryName|()Lnet/minecraft/resources/ResourceLocation;",
-            "registryNameOf|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;");
+            "registryNameOf|(Ljava/lang/Object;)Lnet/minecraft/resources/ResourceLocation;",
+            // Potion / MobEffect moved behind Holder<MobEffect> in the host (1.12.2 Potion/MobEffect API).
+            "net/minecraft/world/effect/MobEffectInstance|getEffect|()Lnet/minecraft/world/effect/MobEffect;",
+            "potionEffectType|(Lnet/minecraft/world/effect/MobEffectInstance;)Lnet/minecraft/world/effect/MobEffect;",
+            "net/minecraft/world/entity/LivingEntity|getEffect|(Lnet/minecraft/world/effect/MobEffect;)Lnet/minecraft/world/effect/MobEffectInstance;",
+            "livingGetPotionEffect|(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/effect/MobEffect;)Lnet/minecraft/world/effect/MobEffectInstance;",
+            "net/minecraft/world/entity/LivingEntity|removeEffect|(Lnet/minecraft/world/effect/MobEffect;)V",
+            "livingRemovePotionEffect|(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/effect/MobEffect;)V",
+            "net/minecraft/world/entity/LivingEntity|addEffect|(Lnet/minecraft/world/effect/MobEffectInstance;)V",
+            "livingAddPotionEffect|(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/effect/MobEffectInstance;)V",
+            // Enchantments are data-driven in the host: no static lookup; levels come from ItemEnchantments.
+            "net/minecraft/world/item/enchantment/Enchantment|getEnchantmentByLocation|(Ljava/lang/String;)Lnet/minecraft/world/item/enchantment/Enchantment;",
+            "enchantmentByLocation|(Ljava/lang/String;)Lnet/minecraft/world/item/enchantment/Enchantment;",
+            "net/minecraft/world/item/enchantment/EnchantmentHelper|getItemEnchantmentLevel|(Lnet/minecraft/world/item/enchantment/Enchantment;Lnet/minecraft/world/item/ItemStack;)I",
+            "itemEnchantmentLevel|(Lnet/minecraft/world/item/enchantment/Enchantment;Lnet/minecraft/world/item/ItemStack;)I",
+            // Material was removed after 1.19.3; map host fluid states back to the Material shim singletons.
+            "net/minecraft/world/level/block/state/BlockState|getMaterial|()Lnet/minecraft/world/level/material/Material;",
+            "blockStateMaterial|(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/world/level/material/Material;",
+            // Biome.getSpawnableList(MobCategory) is MobSpawnSettings on the host: empty list keeps legacy loops safe.
+            "net/minecraft/world/level/biome/Biome|getMobs|(Lnet/minecraft/world/entity/MobCategory;)Ljava/util/List;",
+            "biomeGetMobs|(Lnet/minecraft/world/level/biome/Biome;Lnet/minecraft/world/entity/MobCategory;)Ljava/util/List;");
 
     private static final Map<String, String> FIELD_GET_HOOKS = hookMap(
             // Entity.motionX/Y/Z were folded into getDeltaMovement() (x/y/z components of the Vec3).
@@ -139,7 +159,13 @@ public final class FabricHostMembers {
             "net/minecraft/world/entity/ai/attributes/Attributes|ARMOR_TOUGHNESS|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
             "attributeArmorToughness|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
             "net/minecraft/world/entity/ai/attributes/Attributes|LUCK|Lnet/minecraft/world/entity/ai/attributes/Attribute;",
-            "attributeLuck|()Lnet/minecraft/world/entity/ai/attributes/Attribute;");
+            "attributeLuck|()Lnet/minecraft/world/entity/ai/attributes/Attribute;",
+            // 1.21.11 folded ExperienceOrb.value into Entity data (setValue/getValue); 1.21.1 keeps field_6159.
+            "net/minecraft/world/entity/ExperienceOrb|value|I",
+            "experienceOrbValue|(Lnet/minecraft/world/entity/ExperienceOrb;)I",
+            // LookControl no longer stores the 1.12.2 hasWanted flag; LegacyHooks keeps it per instance.
+            "net/minecraft/world/entity/ai/control/LookControl|hasWanted|Z",
+            "lookControlHasWanted|(Lnet/minecraft/world/entity/ai/control/LookControl;)Z");
 
     private static final Map<String, String> FIELD_PUT_HOOKS = hookMap(
             // motionX/Y/Z writes -> Entity.setDeltaMovement(x, y, z), keeping the other two components.
@@ -154,7 +180,13 @@ public final class FabricHostMembers {
             "net/minecraft/world/entity/ai/attributes/RangedAttribute|maxValue|D",
             "setRangedAttributeMax|(Lnet/minecraft/world/entity/ai/attributes/Attribute;D)V",
             "net/minecraft/world/entity/ai/attributes/RangedAttribute|minValue|D",
-            "setRangedAttributeMin|(Lnet/minecraft/world/entity/ai/attributes/Attribute;D)V");
+            "setRangedAttributeMin|(Lnet/minecraft/world/entity/ai/attributes/Attribute;D)V",
+            // ExperienceOrb.value write (1.21.11 setValue, 1.21.1 reflective field_6159).
+            "net/minecraft/world/entity/ExperienceOrb|value|I",
+            "setExperienceOrbValue|(Lnet/minecraft/world/entity/ExperienceOrb;I)V",
+            // LookControl.hasWanted write -> LegacyHooks per-instance state.
+            "net/minecraft/world/entity/ai/control/LookControl|hasWanted|Z",
+            "setLookControlHasWanted|(Lnet/minecraft/world/entity/ai/control/LookControl;Z)V");
 
     private final Map<String, String> srgToCanonical;
     private final Map<String, String> canonicalToIntermediary;

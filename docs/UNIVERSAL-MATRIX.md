@@ -32,7 +32,7 @@
 (源版本 s, 类名)  ──① 别名 / 恒等──▶  规范名 canonical  ──② 宿主绑定 HostBinding──▶  当前模组加载器认得的名字
 ```
 
-- ① `SingleClassRule`：宿主无关；`canonicalOf(s, name)`，没有规则行的类 = 恒等别名。
+- ① `SingleClassRule`：宿主无关；`canonicalOf(s, name)`，没有规则行的类 = 恒等别名。（第八轮：1.21.11 改形/被删成员补 12 条钩子规则至 45 条，宿主缺失的 `EntityList`/`Material` 做成只随 jar 打包的兼容 shim，双宿主 14 个真实 1.12.2 模组冒烟通过。）
 - ② `HostBinding`：每个**模组加载器**一个实现；今天有 `neoForge1211`（规范名原样 / legacy shim 槽 / redirect）和
   `fabric(Map)`（规范名查 jar 内宿主版的 canonical 1.21.1 → intermediary 表；独立 Fabric 模组 `fabric/`，preLaunch 加载）。
   Fabric 是**多宿主**的同一份源码：`fabric/hosts/<mc>/fabric.mod.json` + `build_fabric.py --mc <mc>` 出

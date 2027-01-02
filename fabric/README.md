@@ -256,8 +256,14 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1 \
 | Enchantment Descriptions 1.1.20 | 描述符 Impl 擦除修掉 VerifyError；专用服务端显式跳过（`TooltipHandler.<clinit>` 需 `Minecraft`=class_310） |
 | Let Me Despawn 1.0 | 专用服务端显式跳过（缺 Mixin 警告 GUI 需 `Screen`=class_437；本移植层不含 Forge Mixin） |
 
-构建自检输出：`fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks + 20 members + 3 field getters + 15 hook assertions, 33 hook rules)`（1.21.11：`2 field getters`）。
+构建自检输出：`fabric 1.21.1 self-check: ok (14 translations + 2 fallbacks + 20 members + 3 field getters + 27 hook assertions, 45 hook rules)`（1.21.11：`2 field getters`）。
 纯客户端模组的实际工具提示/GUI 行为仍需在 Fabric 客户端实跑验证；本仓库当前只在专用服务端验收。
+
+### 第四轮真实模组验收（第八轮）：1.21.11 改形/被删成员钩子
+
+钩子规则 33 → 45：新增 `EntityList` / `Material` 宿主缺失类 shim（`fabric/src/main/java/net/minecraft/...`，仅白名单类入 jar）、
+`ExperienceOrb.value` 字段钩子（1.21.11 `setValue` 反射）、`PotionEffect` 构造器重定向（`ConstructorRedirect` 支持第三项 hostOwner）与药水 Holder 转换、
+附魔按位置查找 / 物品附魔等级读取、`LookControl.hasWanted`、`BlockState.getMaterial`、`Biome.getMobs`。14 个真实模组在 1.21.1 / 1.21.11 服务端全量同挂均 `smoke test: ok`，生命周期分布同第七轮。
 
 ## 装法
 
@@ -301,7 +307,7 @@ JAVA_HOME=/path/to/jdk-21 python3 tools/fabric/smoke_server.py --mc 1.21.1
 | `src/main/java/.../fabric/FabricMod.java` | `ModInitializer`：打印服务结果、跑 Forge 生命周期、跑 probe 自测 |
 | `src/main/java/.../fabric/FabricForgeLifecycle.java` | 注册 `@Mod.EventBusSubscriber`（按侧面）→ 找 `@Mod` 类 → 造实例（`@Mod.InstanceFactory` 或构造）→ 注入 `@SidedProxy` / `@Mod.Instance` → 按 preInit/init/postInit/loadComplete/serverAboutToStart/serverStarting/serverStarted 调 `@Mod.EventHandler`；`fireServerStopping()` 给 shutdown hook；生命周期抛客户端专属类缺失（class_310/437/638/3042）时记 `client-only on dedicated server, skipped at <phase>` 并继续 |
 | `src/main/java/net/minecraftforge/**` | Forge 1.12.2 最小 shim（`@Mod` 生命周期、事件总线、`@SidedProxy`、`@Mod.Instance`、`Loader`、`Configuration`、注册表、网络），纯 JDK、与 MC 版本无关 |
-| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter + 15 条钩子断言、33 条钩子规则：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter、钩子路由；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
+| `src/main/java/.../fabric/FabricSelfCheck.java` | 无头自检（14 条翻译 + 2 条回退 + 20 条成员名 + 2/3 条字段 getter + 27 条钩子断言、45 条钩子规则：改名成员、继承链回溯（含客户端类）、真实模组补行、自身类继承成员、字段→getter、钩子路由；两条 1.21.11 已删成员按宿主版本跳过），每个宿主 jar 各跑一遍 |
 | `tools/fabric/build_fabric.py` | 构建脚本：canonical 表 → 宿主过滤 → 编译 → 打 jar → 自检 → 演示 legacy mod jar |
 | `tools/fabric/smoke_server.py` | 真实 Fabric 服务端冒烟测试（`--mc`；`--extra-jar PATH` 注入下载的真实旧版模组、`--expect TEXT` / `--expect-file PATH` 追加断言） |
 

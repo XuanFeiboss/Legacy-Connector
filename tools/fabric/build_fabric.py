@@ -439,10 +439,16 @@ def build_host(repo: Path, host_mc: str, canon: tuple[dict[str, str], dict[str, 
             "META-INF/MANIFEST.MF",
             f"Manifest-Version: 1.0\r\nCreated-By: legacyconnector fabric-{host_mc} build\r\n\r\n",
         )
+        # Compile-only stubs (net/minecraft/class_*) are supplied by the Fabric host. A small whitelist of
+        # legacy-only shim classes (classes the host no longer has, created by the translation layer's
+        # canonical fallback) is packaged from fabric/src/main/java instead.
+        shim_whitelist = ("net/minecraft/entity/EntityList", "net/minecraft/world/level/material/Material")
         for root in (classes_dir, res):
             for path in sorted(p for p in root.rglob("*") if p.is_file()):
                 rel = path.relative_to(root).as_posix()
-                if root == classes_dir and rel.startswith("net/minecraft/"):
+                if root == classes_dir and rel.startswith("net/minecraft/") and not any(
+                    rel == shim + ".class" or rel.startswith(shim + "$") or rel.startswith(shim + "/") for shim in shim_whitelist
+                ):
                     continue  # compile-only stub: the Fabric host provides the real net.minecraft.class_* class
                 z.write(path, rel)
     print(f"[{host_mc}] jar: {out_jar.relative_to(repo)} ({out_jar.stat().st_size / 1024:.0f} KiB)")

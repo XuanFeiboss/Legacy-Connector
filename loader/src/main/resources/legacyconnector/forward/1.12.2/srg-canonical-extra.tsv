@@ -32,3 +32,9 @@ field_70159_w	motionX
 field_70181_x	motionY
 field_70179_y	motionZ
 func_152344_a	addScheduledTask
+# Enchantment.getEnchantmentByLocation(String) -> hook LegacyHooks.enchantmentByLocation (host enchantments are data-driven)
+func_180305_b	getEnchantmentByLocation
+# LivingEntity.removePotionEffect(MobEffect) -> removeEffect(Holder) (hook LegacyHooks.livingRemovePotionEffect)
+func_184589_d	removeEffect
+# BlockState.getMaterial() -> Material shim (hook LegacyHooks.blockStateMaterial; Material removed after 1.19.3)
+func_185904_a	getMaterial

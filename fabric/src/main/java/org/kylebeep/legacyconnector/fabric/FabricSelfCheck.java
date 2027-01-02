@@ -156,6 +156,40 @@ public final class FabricSelfCheck {
                 "setRangedAttributeMax", "(Lnet/minecraft/class_1320;D)V");
         checkHook(members, failures, "method", "net/minecraftforge/registries/IForgeRegistryEntry$Impl", "getRegistryName",
                 "()Lnet/minecraft/util/ResourceLocation;", "registryNameOf", "(Ljava/lang/Object;)Lnet/minecraft/class_2960;");
+        // eighth round: potion Holder conversions, data-driven enchantment lookup/level, XP orb value,
+        // LookControl.hasWanted, Material shim / getMaterial, Biome.getMobs
+        checkHook(members, failures, "method", "net/minecraft/potion/PotionEffect", "func_188419_a",
+                "()Lnet/minecraft/potion/Potion;", "potionEffectType",
+                "(Lnet/minecraft/class_1293;)Lnet/minecraft/class_1291;");
+        checkHook(members, failures, "method", "net/minecraft/entity/EntityLivingBase", "func_70660_b",
+                "(Lnet/minecraft/potion/Potion;)Lnet/minecraft/potion/PotionEffect;", "livingGetPotionEffect",
+                "(Lnet/minecraft/class_1309;Lnet/minecraft/class_1291;)Lnet/minecraft/class_1293;");
+        checkHook(members, failures, "method", "net/minecraft/entity/EntityLivingBase", "func_184589_d",
+                "(Lnet/minecraft/potion/Potion;)V", "livingRemovePotionEffect",
+                "(Lnet/minecraft/class_1309;Lnet/minecraft/class_1291;)V");
+        checkHook(members, failures, "method", "net/minecraft/entity/EntityLivingBase", "func_70690_d",
+                "(Lnet/minecraft/potion/PotionEffect;)V", "livingAddPotionEffect",
+                "(Lnet/minecraft/class_1309;Lnet/minecraft/class_1293;)V");
+        checkHook(members, failures, "method", "net/minecraft/enchantment/Enchantment", "func_180305_b",
+                "(Ljava/lang/String;)Lnet/minecraft/enchantment/Enchantment;", "enchantmentByLocation",
+                "(Ljava/lang/String;)Lnet/minecraft/class_1887;");
+        checkHook(members, failures, "method", "net/minecraft/enchantment/EnchantmentHelper", "func_77506_a",
+                "(Lnet/minecraft/enchantment/Enchantment;Lnet/minecraft/item/ItemStack;)I", "itemEnchantmentLevel",
+                "(Lnet/minecraft/class_1887;Lnet/minecraft/class_1799;)I");
+        checkHook(members, failures, "get", "net/minecraft/entity/item/EntityXPOrb", "field_70530_e", "I",
+                "experienceOrbValue", "(Lnet/minecraft/class_1303;)I");
+        checkHook(members, failures, "put", "net/minecraft/entity/item/EntityXPOrb", "field_70530_e", "I",
+                "setExperienceOrbValue", "(Lnet/minecraft/class_1303;I)V");
+        checkHook(members, failures, "get", "net/minecraft/entity/ai/EntityLookHelper", "field_75655_d", "Z",
+                "lookControlHasWanted", "(Lnet/minecraft/class_1333;)Z");
+        checkHook(members, failures, "put", "net/minecraft/entity/ai/EntityLookHelper", "field_75655_d", "Z",
+                "setLookControlHasWanted", "(Lnet/minecraft/class_1333;Z)V");
+        checkHook(members, failures, "method", "net/minecraft/block/state/IBlockState", "func_185904_a",
+                "()Lnet/minecraft/block/material/Material;", "blockStateMaterial",
+                "(Lnet/minecraft/class_2680;)Lnet/minecraft/world/level/material/Material;");
+        checkHook(members, failures, "method", "net/minecraft/world/biome/Biome", "func_76747_a",
+                "(Lnet/minecraft/entity/EnumCreatureType;)Ljava/util/List;", "biomeGetMobs",
+                "(Lnet/minecraft/class_1959;Lnet/minecraft/class_1311;)Ljava/util/List;");
 
         if (!failures.isEmpty()) {
             for (String[] failure : failures) {
@@ -164,7 +198,7 @@ public final class FabricSelfCheck {
             System.exit(1);
         }
         System.out.println("fabric " + FabricHostNames.hostVersion() + " self-check: ok (14 translations + 2 fallbacks + 20 members + "
-                + (host1211 ? "2" : "3") + " field getters + 15 hook assertions, " + members.hookRows() + " hook rules)");
+                + (host1211 ? "2" : "3") + " field getters + 27 hook assertions, " + members.hookRows() + " hook rules)");
     }
 
     private static void checkHook(FabricHostMembers members, List<String[]> failures, String kind, String owner,

@@ -507,3 +507,15 @@ Forge 演示模组走完 `preInit>init>postInit>loadComplete>serverStarting`（6
    - `smoke_server.py` 内置期望类数同步为 5921（新增手写行后规则数：5921 个单类规则身份、23236 别名）。
    - 未解决边界：宿主端真实客户端环境未实跑（纯客户端模组的工具提示/渲染未验证）；`EnchantmentDescriptions`/`LetMeDespawn` 需真实客户端才能继续；
      其他已删/改形成员仍需逐个钩子（`LookControl.hasWanted`、`EntityList.getKey`、`ItemMonsterPlacer.getEntityIdFromItem`、`ItemStack.hurtAndBreak` 旧签名、`BaseSpawner.getEntityId/getPos`、`IBlockState.getMaterial`、药水 API 等）。
+
+## 1.12.2 修补（第八轮）：1.21.11 改形/被删成员钩子 + 宿主缺失类 shim
+
+用指令级扫描器对比 1.21.1 / 1.21.11 的重映射产物，只处理真正的服务端缺口（客户端残留忽略），钩子规则 33 → **45**，自检断言 15 → **27**。
+
+1. **宿主已删类的兼容 shim**：`net/minecraft/entity/EntityList`、`net/minecraft/world/level/material/Material` 放在 `fabric/src/main/java/net/minecraft/...`（纯 JDK 编译期 stub，永不 remap），由 `build_fabric.py` 的 `shim_whitelist` 打进两个宿主 jar（打包匹配修正为 `<shim>.class`，此前只匹配目录名漏包）。`Material` 保留 `WATER/LAVA/PORTAL` 及 SRG 常量别名 `field_151586_h/field_151587_i/field_151567_E`。
+2. **经验球数值**：`ExperienceOrb.value` 字段 get/put 钩子 —— get 走 `method_5919`；put 优先反射 1.21.11 的 `method_66666(int)`（`setValue`），回退 1.21.1 的 `field_6159`。1.21.1 普通成员改名仍直连 `field_6159`，1.21.11 重映射产物已确认改写为 `LegacyHooks.experienceOrbValue/setExperienceOrbValue`。
+3. **药水 API（`Potion` → `Holder<MobEffect>`）**：`PotionEffect.getPotion`、`LivingEntity.getActivePotionEffect/addPotionEffect/removePotionEffect` 走方法钩子，经 `BuiltInRegistries.MOB_EFFECT.wrapAsHolder` 互转；
+   `new PotionEffect(Potion, ...)` 2/3/4/5 参构造器经扩展后的 `ConstructorRedirect`（返回值新增第三项 hostOwner）重定向到 `LegacyHooks.newPotionEffect`。
+4. **附魔（数据驱动注册表，无静态入口）**：`EnchantmentHelper.getEnchantmentByLocation(String)` 用 `Unsafe.allocateInstance(class_1887)` 造代用对象并记请求名；`ItemEnchantmentLevel` 从 `ItemStack.getEnchantments()` 的 `ItemEnchantments` 键集按 `Holder.unwrapKey().location()` 匹配等级。
+5. **其他改形成员**：`LookControl.hasWanted` 用 `WeakHashMap` 按实例保存布尔（AI Improvements）；`BlockState.getMaterial` 读 `getFluidState()` 映射到 `Material` shim 单例；`Biome.getMobs` 返回空表（Bad Mobs postInit）；`srg-canonical-extra.tsv` 增 `func_180305_b=getEnchantmentByLocation`、`func_184589_d=removeEffect`、`func_185904_a=getMaterial`。
+6. **验收**：双宿主 `build_fabric.py` 自检通过（45 hook rules / 27 hook assertions；1.21.1 3 个 field getters，1.21.11 2 个），14 个真实 1.12.2 模组全量同挂 1.21.1 与 1.21.11 均 `smoke test: ok`（生命周期分布与第七轮一致）。

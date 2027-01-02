@@ -6,4 +6,7 @@ package net.minecraft;
  */
 public interface class_6880 {
     Object comp_349(); // value()
+
+    java.util.Optional<?> unwrapKey(); // unwrapKey()
+
 }

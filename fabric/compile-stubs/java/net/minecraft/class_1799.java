@@ -8,4 +8,9 @@ public class class_1799 {
     public class_2561 method_7964() { // getHoverName()
         return null;
     }
+
+    public class_9304 method_58657() { // getEnchantments()
+        return null;
+    }
+
 }

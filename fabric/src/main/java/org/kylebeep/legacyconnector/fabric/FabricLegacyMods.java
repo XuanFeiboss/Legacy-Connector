@@ -318,23 +318,49 @@ public final class FabricLegacyMods {
     }
 
     /**
-     * 1.12.2 constructor calls whose constructor no longer exists on the Fabric host. Minecraft 1.21 made
-     * {@code ResourceLocation}'s constructors private and creates ids through static factories (intermediary
-     * names stable across 1.21.1 and 1.21.11): {@code method_60655} = Mojang {@code fromNamespaceAndPath(ns, path)},
-     * {@code method_60654} = Mojang {@code parse("ns:path")}. A 1.12.2 mod's {@code new ResourceLocation(...)} is
-     * rewritten to the matching factory (the remapper nops the {@code new}/{@code dup} and calls it with
-     * {@code invokestatic}). Only applied when ResourceLocation resolves to an intermediary {@code class_*} name.
+     * Constructor rewrites: constructors that no longer exist on the Fabric host become static factories.
+     * <ul>
+     *   <li>1.12.2 {@code new ResourceLocation(...)} — the host constructors are private; routed to
+     *       {@code ResourceLocation.fromNamespaceAndPath/parse} (intermediary names stable across 1.21.1
+     *       and 1.21.11: {@code method_60655}, {@code method_60654});</li>
+     *   <li>1.12.2 {@code new PotionEffect(Potion, ...)} — the host {@code MobEffectInstance} takes
+     *       {@code Holder<MobEffect>}; routed to {@code LegacyHooks.newPotionEffect(...)} which wraps the
+     *       MobEffect through {@code BuiltInRegistries.MOB_EFFECT.wrapAsHolder}.</li>
+     * </ul>
      */
     private static ClassFileRemapper.ConstructorRedirect constructorRedirects(java.util.function.UnaryOperator<String> classMapper) {
         String id = classMapper.apply("net/minecraft/util/ResourceLocation");
-        if (id == null || !id.startsWith("net/minecraft/class_")) return null;
+        String potionEffect = classMapper.apply("net/minecraft/potion/PotionEffect");
+        String potion = classMapper.apply("net/minecraft/potion/Potion");
+        boolean relocateOk = potionEffect != null && potionEffect.startsWith("net/minecraft/class_")
+                && potion != null && potion.startsWith("net/minecraft/class_");
         return (owner, desc) -> {
-            if (!owner.equals("net/minecraft/util/ResourceLocation")) return null;
-            if (desc.equals("(Ljava/lang/String;Ljava/lang/String;)V")) {
-                return new String[]{"method_60655", "(Ljava/lang/String;Ljava/lang/String;)L" + id + ";"};
+            if (owner.equals("net/minecraft/util/ResourceLocation")) {
+                if (id == null || !id.startsWith("net/minecraft/class_")) return null;
+                if (desc.equals("(Ljava/lang/String;Ljava/lang/String;)V")) {
+                    return new String[]{"method_60655", "(Ljava/lang/String;Ljava/lang/String;)L" + id + ";"};
+                }
+                if (desc.equals("(Ljava/lang/String;)V")) {
+                    return new String[]{"method_60654", "(Ljava/lang/String;)L" + id + ";"};
+                }
+                return null;
             }
-            if (desc.equals("(Ljava/lang/String;)V")) {
-                return new String[]{"method_60654", "(Ljava/lang/String;)L" + id + ";"};
+            if (owner.equals("net/minecraft/potion/PotionEffect") && relocateOk) {
+                String p = "L" + potion + ";";
+                String e = "L" + potionEffect + ";";
+                String hooks = FabricHostMembers.HOOK_CLASS;
+                if (desc.equals("(" + p + "I)V")) {
+                    return new String[]{"newPotionEffect", "(" + p + "I)" + e, hooks};
+                }
+                if (desc.equals("(" + p + "II)V")) {
+                    return new String[]{"newPotionEffect", "(" + p + "II)" + e, hooks};
+                }
+                if (desc.equals("(" + p + "IIZ)V")) {
+                    return new String[]{"newPotionEffect", "(" + p + "IIZ)" + e, hooks};
+                }
+                if (desc.equals("(" + p + "IIZZ)V")) {
+                    return new String[]{"newPotionEffect", "(" + p + "IIZZ)" + e, hooks};
+                }
             }
             return null;
         };

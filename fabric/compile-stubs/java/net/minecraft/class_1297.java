@@ -37,4 +37,9 @@ public class class_1297 {
     public double method_23321() { // getZ()
         return 0.0D;
     }
+
+    public class_1299 method_5864() { // getType()
+        return null;
+    }
+
 }
